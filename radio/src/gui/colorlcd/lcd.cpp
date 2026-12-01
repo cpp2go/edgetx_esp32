@@ -41,6 +41,9 @@ char* get_lvgl_mem(int nbytes)
 #endif
 
 pixel_t LCD_FIRST_FRAME_BUFFER[DISPLAY_BUFFER_SIZE] __SDRAM __ALIGNED(64);
+#if defined(ESP32_SINGLE_FRAMEBUFFER)
+pixel_t* LCD_SECOND_FRAME_BUFFER = LCD_FIRST_FRAME_BUFFER;
+#else
 pixel_t LCD_SECOND_FRAME_BUFFER[DISPLAY_BUFFER_SIZE] __SDRAM __ALIGNED(64);
 #endif
 
@@ -56,11 +59,65 @@ void lcdSetFlushCb(void (*cb)(lv_disp_drv_t*, uint16_t*, const rect_t&))
   lcd_flush_cb = cb;
 }
 
-#if defined(SIMU)
-// Only used in simulator to prevent lock up when closing simulator
-// TODO: find a better way to handle this
+#if defined(SIMU) || defined(ESP_PLATFORM)
 static void (*lcd_wait_cb)(lv_disp_drv_t*) = nullptr;
 void lcdSetWaitCb(void (*cb)(lv_disp_drv_t*)) { lcd_wait_cb = cb; }
+#endif
+
+// Compile-time A/B switch for the panel refresh path:
+//   1 = push only the areas LVGL actually redrew (less panel traffic)
+//   0 = push the whole screen once per frame (the behaviour before that
+//       optimisation, simplest possible)
+// Used to A/B a tearing / flicker report on real hardware.
+#ifndef LCD_FLUSH_DIRTY_AREAS
+#define LCD_FLUSH_DIRTY_AREAS 1
+#endif
+
+#if defined(ESP_PLATFORM)
+// In direct mode LVGL draws each invalid area in place and then calls the flush
+// callback with the *whole screen* (refr_area() in lv_refr.c), so the flush
+// callback alone cannot tell what changed. The invalid areas themselves are
+// still available while the refresh runs, so on the last call of a frame push
+// only those: a key press then costs a few hundred microseconds of panel bus
+// instead of a full screen (12ms), which is both faster and tear-free.
+static void pushInvalidAreas(lv_disp_drv_t* disp_drv, uint16_t* color_p)
+{
+#if !LCD_FLUSH_DIRTY_AREAS
+  rect_t full = {0, 0, LCD_W, LCD_H};
+  lcd_flush_cb(disp_drv, color_p, full);
+  return;
+#else
+  auto disp = _lv_refr_get_disp_refreshing();
+  if (!disp) {
+    rect_t full = {0, 0, LCD_W, LCD_H};
+    lcd_flush_cb(disp_drv, color_p, full);
+    return;
+  }
+
+  uint32_t total = 0;
+  int count = 0;
+  for (uint16_t i = 0; i < disp->inv_p; i++) {
+    if (disp->inv_area_joined[i]) continue;
+    total += lv_area_get_size(&disp->inv_areas[i]);
+    count++;
+  }
+
+  // Nothing (or nearly the whole screen) changed: the single full-screen
+  // transfer is the cheapest option.
+  if (count == 0 || total * 5 > (uint32_t)LCD_W * LCD_H * 3) {
+    rect_t full = {0, 0, LCD_W, LCD_H};
+    lcd_flush_cb(disp_drv, color_p, full);
+    return;
+  }
+
+  for (uint16_t i = 0; i < disp->inv_p; i++) {
+    if (disp->inv_area_joined[i]) continue;
+    const lv_area_t* a = &disp->inv_areas[i];
+    rect_t r = {a->x1, a->y1, a->x2 - a->x1 + 1, a->y2 - a->y1 + 1};
+    lcd_flush_cb(disp_drv, color_p, r);
+  }
+#endif  // LCD_FLUSH_DIRTY_AREAS
+}
 #endif
 
 extern "C" void lcdFlushed()
@@ -100,6 +157,7 @@ static void flushLcd(lv_disp_drv_t* disp_drv, const lv_area_t* area,
                         area->y2 - area->y1 + 1};
 
     lcd_flush_cb(disp_drv, (uint16_t*)color_p, copy_area);
+#endif
   } else {
     lcdFlushed();
   }
@@ -172,14 +230,18 @@ static void init_lvgl_disp_drv()
 
   lv_disp_draw_buf_init(&disp_buf,
                         LCD_FIRST_FRAME_BUFFER,
+#if defined(ESP32_SINGLE_FRAMEBUFFER)
+                        nullptr,
+#else
                         direct_mode ? LCD_SECOND_FRAME_BUFFER : nullptr,
+#endif
                         LCD_W * LCD_H);
   lv_disp_drv_init(&disp_drv); /*Basic initialization*/
 
   disp_drv.draw_buf = &disp_buf; /*Set an initialized buffer*/
   disp_drv.flush_cb = flushLcd;  /*Set a flush callback to draw to the display*/
   disp_drv.monitor_cb = perfMonitorCb;
-#if defined(SIMU)
+#if defined(SIMU) || defined(ESP_PLATFORM)
   disp_drv.wait_cb = lcd_wait_cb; /*Set a wait callback*/
 #endif
 

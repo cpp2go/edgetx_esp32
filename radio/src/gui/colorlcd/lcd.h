@@ -40,7 +40,7 @@ typedef _lv_disp_drv_t lv_disp_drv_t;
 
 // Call backs
 void lcdSetFlushCb(void (*cb)(lv_disp_drv_t *, uint16_t*, const rect_t&));
-#if defined(SIMU)
+#if defined(SIMU) || defined(ESP_PLATFORM)
 void lcdSetWaitCb(void (*cb)(lv_disp_drv_t *));
 #endif
 

@@ -103,7 +103,6 @@ int FileBrowser::scan_files(std::list<std::string>& files,
   }
 
   FRESULT res = f_opendir(&dir, currentPath.c_str()); // Open the directory
-#endif
   if (res != FR_OK) return -1;
 
   // read all entries

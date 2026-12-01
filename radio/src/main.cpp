@@ -169,14 +169,57 @@ void handleUsbConnection()
   const tmr10ms_t now = get_tmr10ms();
 #endif
 
-  if (_pluggedUsb && !usbPlugged()) {
-    TRACE("USB unplugged");
-    closeUsbMenu();
-    _pluggedUsb = false;
-#if defined(USB_CHARGE_CONTROL)
-    usbChargerEnableCharge(true);
+  if (!plugged) {
+    if (_pluggedUsb || usbStarted()) {
+      TRACE("USB disconnected, resetting state");
+      closeUsbMenu();
+
+      const usbMode previousMode = static_cast<usbMode>(getSelectedUsbMode());
+#if defined(COLORLCD)
+      const bool hasStorageWindow = (usbConnectedWindow != nullptr);
+      if (usbConnectedWindow) {
+        usbConnectedWindow->deleteLater();
+        usbConnectedWindow = nullptr;
+      }
+#else
+      const bool hasStorageWindow = false;
 #endif
-  } else if (!_pluggedUsb && usbPlugged()) {
+
+      if (usbStarted()) {
+        usbStop();
+        TRACE("USB stopped");
+#if defined(USB_SERIAL_AVAILABLE)
+        if (previousMode == USB_SERIAL_MODE) {
+          serialStop(SP_VCP);
+        }
+#endif
+      }
+
+      if (previousMode == USB_MASS_STORAGE_MODE || hasStorageWindow) {
+        edgeTxResume();
+#if !defined(COLORLCD)
+        pushEvent(EVT_ENTRY);
+#endif
+      }
+
+      TRACE("reset selected USB mode");
+      setSelectedUsbMode(USB_UNSELECTED_MODE);
+      _pluggedUsb = false;
+      _usbDisabled = false;
+#if defined(USB_CHARGE_CONTROL)
+      usbChargerEnableCharge(true);
+#endif
+#if defined(ESP_PLATFORM)
+      // Give USB stack and SD layer a short window before allowing re-start.
+      usbStoppedAt = now;
+#endif
+      return;
+    }
+  }
+
+  // Note: the unplug transition is fully handled by the (!plugged) block above
+  // (which returns), so only the plug transition needs handling here.
+  if (!_pluggedUsb && plugged) {
     TRACE("USB plugged");
     _pluggedUsb = true;
     _usbDisabled = false;
