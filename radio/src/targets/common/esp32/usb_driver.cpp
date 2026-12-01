@@ -46,6 +46,7 @@ static uint8_t s_hid_cfg_desc[64] = {};
 #include "tinyusb_msc.h"
 #include "diskio_spi.h"
 static tinyusb_msc_storage_handle_t s_msc_storage = NULL;
+static bool s_msc_driver_installed = false;
 #endif
 #if defined(CONFIG_TINYUSB_CDC_ENABLED)
 #include "tinyusb_cdc_acm.h"
@@ -88,8 +89,19 @@ static void teardownTinyUsbStack()
 
 #if defined(CONFIG_TINYUSB_MSC_ENABLED)
     if (s_msc_storage) {
-        tinyusb_msc_delete_storage(s_msc_storage);
-        s_msc_storage = NULL;
+        esp_err_t err = tinyusb_msc_delete_storage(s_msc_storage);
+        esp_rom_printf("USB: msc_delete_storage=0x%x\n", err);
+        if (err == ESP_OK) {
+            s_msc_storage = NULL;
+        }
+    }
+
+    if (s_msc_driver_installed && !s_msc_storage) {
+        esp_err_t err = tinyusb_msc_uninstall_driver();
+        esp_rom_printf("USB: msc_uninstall_driver=0x%x\n", err);
+        if (err == ESP_OK || err == ESP_ERR_NOT_SUPPORTED) {
+            s_msc_driver_installed = false;
+        }
     }
 #endif
 }
@@ -158,17 +170,14 @@ void usbStart()
     switch (getSelectedUsbMode()) {
         case USB_JOYSTICK_MODE: {
 #if defined(ESP_PLATFORM)
-            bool joystickReady = setupUSBJoystick();
+            setupUSBJoystick();
+            bool joystickReady = (usbJoystickReportDescSize() > 0);
             if (!joystickReady) {
                 TRACE("USB joystick setup failed");
             }
 
             if (!s_tusb_installed) {
                 usbDisableSerialJtagReset();
-
-                if (!setupUSBJoystick()) {
-                    TRACE("USB joystick setup failed");
-                }
 
                 uint8_t report_desc_len = usbJoystickReportDescSize();
                 if (report_desc_len > 0) {
@@ -256,6 +265,7 @@ void usbStart()
                 esp_err_t err = tinyusb_msc_install_driver(&msc_cfg);
                 esp_rom_printf("USB: msc_install_driver=0x%x\n", err);
                 if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) break;
+                s_msc_driver_installed = true;
 
                 // Step 2 — storage (SD card), configured BEFORE USB starts
                 sdmmc_card_t* sdcard = sdcard_spi_get_card();
