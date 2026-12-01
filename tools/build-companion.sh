@@ -29,8 +29,24 @@ else
 fi
 
 COMMON_OPTIONS="${COMMON_OPTIONS} -DCMAKE_BUILD_TYPE=Release -DCMAKE_MESSAGE_LOG_LEVEL=WARNING -Wno-dev -DGVARS=YES -DHELI=YES -DLUA=YES"
+# Qt 6.9's frameworks are macOS 12, so the bundle cannot start below that anyway.
+# Exported as well as passed as -D: the superbuild's forwarding loop drops this one.
 if [ "$(uname)" = "Darwin" ]; then
-    COMMON_OPTIONS="${COMMON_OPTIONS} -DCMAKE_OSX_DEPLOYMENT_TARGET='10.15'"
+    export MACOSX_DEPLOYMENT_TARGET='12.0'
+    COMMON_OPTIONS="${COMMON_OPTIONS} -DCMAKE_OSX_DEPLOYMENT_TARGET='12.0'"
+fi
+
+# find_package(... CONFIG) skips the lib/cmake/<Name> search pattern for prefixes that only
+# come from the CMAKE_PREFIX_PATH env var (not -D) - forward it so CI's source-built SDL3 is
+# actually found instead of silently missing from the bundle.
+#
+# The value must be quoted: unlike main's script this one assembles its cmake command line
+# into a string and eval's it, so CMake's ';' list separator would otherwise be re-parsed as
+# a shell command separator and split the configure call in two. Skip the forward entirely
+# when the value holds no actual paths - on Linux the action skips the Qt install step, so
+# CMAKE_PREFIX_PATH arrives as a bare ';'.
+if [[ -n "${CMAKE_PREFIX_PATH:-}" && -n "${CMAKE_PREFIX_PATH//;/}" ]]; then
+  COMMON_OPTIONS="${COMMON_OPTIONS} -DCMAKE_PREFIX_PATH='${CMAKE_PREFIX_PATH}'"
 fi
 
 # Generate EDGETX_VERSION_SUFFIX if not already set
@@ -216,15 +232,16 @@ build_plugin() {
 declare -a simulator_plugins=(
     x9lite x9lites x9d x9dp x9dp2019 x9e
     x7 x7access
-    t8 t12 t12max tx12 tx12mk2 t15 t15pro t22 t16 t18 t20 t20v2
+    t8 t12 t12max tx12 tx12mk2 t15 t15pro t15h7 t18h7 t22 t16 t18 t20 t20v2
     xlite xlites
     x10 x10express x12s
-    zorro tx16s tx16smk3 tx15
-    commando8 boxer pocket mt12 gx12
+    zorro tx16s tx16smk3 tx15 gx15
+    commando8 boxer pocket mt12 gx12 gx10
     tlite tpro tprov2 tpros bumblebee lr3pro t14
     nv14 el18 pl18 pl18ev pl18u st16 pa01
-    f16 v12 v14 v14lcd v16
+    f16 v12 v14 v14lcd v15 v16
     c14
+    h17
 )
 
 get_platform_config

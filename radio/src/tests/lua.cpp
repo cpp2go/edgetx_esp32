@@ -198,6 +198,160 @@ TEST(Lua, Switches)
 #endif
 }
 
+TEST(Lua, getSwitchInfo)
+{
+  RADIO_RESET();
+  MODEL_RESET();
+  char name[32];
+  char lua[256];
+
+  // Unconfigured switches still return a table, with type SWITCH_NONE
+  int unconfigured = -1;
+  for (int i = 0; i < switchGetMaxAllSwitches(); i++) {
+    if (!switchIsCustomSwitch(i)) {
+      g_eeGeneral.switchSetType(i, SWITCH_NONE);
+      unconfigured = i;
+      break;
+    }
+  }
+
+  for (int i = 0; i < switchGetMaxAllSwitches(); i++) {
+    getSwitchName(name, i);
+    snprintf(lua, sizeof(lua),
+             "local info = getSwitchInfo(%d)\n"
+             "if info == nil then error('nil') end\n"
+             "if info.name ~= '%s' then error('name ' .. info.name) end\n"
+             "if info.type ~= %d then error('type ' .. info.type) end\n"
+             "if info.isCustomisableSwitch ~= %s then error('custom') end",
+             MIXSRC_FIRST_SWITCH + i, name, g_model.getSwitchType(i),
+             switchIsCustomSwitch(i) ? "true" : "false");
+    EXPECT_TRUE(__luaExecStr(lua)) << "switch " << i << " (" << name << ")";
+  }
+
+  if (unconfigured >= 0) {
+    EXPECT_EQ(SWITCH_NONE, g_model.getSwitchType(unconfigured));
+  }
+
+  RADIO_RESET();
+}
+
+TEST(Lua, getFieldInfoSwitches)
+{
+  RADIO_RESET();
+  MODEL_RESET();
+  char lower[8];
+  char lua[512];
+
+  for (int i = 0; i < switchGetMaxAllSwitches(); i++) {
+    const char* name = switchGetDefaultName(i);
+    size_t len = strlen(name);
+    for (size_t n = 0; n <= len && n < sizeof(lower); n++)
+      lower[n] = tolower(name[n]);
+
+    // The lower case name can belong to another field first, e.g. the 'sl'
+    // slider on T22, but must never find a different switch
+    snprintf(lua, sizeof(lua),
+             "local id = %d\n"
+             "local first, last = %d, %d\n"
+             "local info = getFieldInfo('%s')\n"
+             "if info == nil or info.id ~= id then error('upper') end\n"
+             "info = getFieldInfo('%s')\n"
+             "if info == nil then error('lower') end\n"
+             "if info.id ~= id and info.id >= first and info.id <= last then\n"
+             "  error('lower finds switch ' .. info.id)\n"
+             "end\n"
+             "info = getFieldInfo(id)\n"
+             "if info == nil or info.name ~= '%s' then error('by id') end",
+             MIXSRC_FIRST_SWITCH + i, MIXSRC_FIRST_SWITCH,
+             MIXSRC_FIRST_SWITCH + switchGetMaxAllSwitches() - 1, name, lower,
+             name);
+    EXPECT_TRUE(__luaExecStr(lua)) << "switch " << i << " (" << name << ")";
+  }
+}
+
+TEST(Lua, getFieldInfoSensorBeforeSwitch)
+{
+  RADIO_RESET();
+  MODEL_RESET();
+  char lower[TELEM_LABEL_LEN + 1] = {};
+  char lua[256];
+
+  // A switch only found by its lower case default name, e.g. 'sw1'
+  for (int i = 0; i < switchGetMaxAllSwitches(); i++) {
+    const char* name = switchGetDefaultName(i);
+    size_t len = strlen(name);
+    if (len > 2 && len <= TELEM_LABEL_LEN) {
+      for (size_t n = 0; n < len; n++) lower[n] = tolower(name[n]);
+      break;
+    }
+  }
+  if (!lower[0]) return;  // no such switch on this target
+
+  // A sensor with the same name is still found first
+  strncpy(g_model.telemetrySensors[0].label, lower, TELEM_LABEL_LEN);
+  snprintf(lua, sizeof(lua),
+           "local info = getFieldInfo('%s')\n"
+           "if info == nil or info.id ~= %d then error('not sensor') end",
+           lower, MIXSRC_FIRST_TELEM);
+  EXPECT_TRUE(__luaExecStr(lua)) << lower;
+  MODEL_RESET();
+}
+
+TEST(Lua, getSwitchInfoOutOfRange)
+{
+  RADIO_RESET();
+  MODEL_RESET();
+  char lua[128];
+
+  for (int src : {MIXSRC_FIRST_SWITCH - 1, MIXSRC_FIRST_SWITCH - 1000,
+                  MIXSRC_FIRST_SWITCH + MAX_SWITCHES,
+                  MIXSRC_FIRST_SWITCH + SWSRC_COUNT - 1, -100000, 100000}) {
+    snprintf(lua, sizeof(lua),
+             "if getSwitchInfo(%d) ~= nil then error('not nil') end", src);
+    EXPECT_TRUE(__luaExecStr(lua)) << "source " << src;
+  }
+}
+
+TEST(Lua, testFloatIntegerEquality)
+{
+  // 0.5 is not an integer, so it must not equal 0 (regression #7587)
+  // both directions asserted explicitly so the intent is obvious at a glance
+  luaExecStr("if 0.5 == 0 then error('0.5 == 0') end");
+  luaExecStr("if not (0.5 ~= 0) then error('0.5 ~= 0') end");
+  luaExecStr("if 0.50 == 0 then error('0.50 == 0') end");
+  luaExecStr("if not (0.50 ~= 0) then error('0.50 ~= 0') end");
+  luaExecStr("if 0.50 == 0.0 then error('0.50 == 0.0') end");
+  // ... even when the value comes from a variable, as in the reported issue
+  luaExecStr("local v = 0.50; if v == 0 then error('v == 0') end");
+  luaExecStr("local v = 0.50; if not (v ~= 0) then error('v ~= 0') end");
+  // negative non-integral floats must not equal integers either
+  luaExecStr("if -0.5 == 0 then error('-0.5 == 0') end");
+  luaExecStr("if not (-0.5 ~= 0) then error('-0.5 ~= 0') end");
+  luaExecStr("if not (-0.5 < 0) then error('-0.5 < 0') end");
+  luaExecStr("if -0.5 > 0 then error('-0.5 > 0') end");
+  // integral floats still compare equal to their integer counterpart
+  luaExecStr("if 1.0 ~= 1 then error('1.0 ~= 1') end");
+  luaExecStr("if 0.0 ~= 0 then error('0.0 ~= 0') end");
+  luaExecStr("if -1.0 ~= -1 then error('-1.0 ~= -1') end");
+  // order comparisons on the same values must remain consistent
+  luaExecStr("if not (0.5 >= 0) then error('0.5 >= 0') end");
+  luaExecStr("if 0.5 <= 0 then error('0.5 <= 0') end");
+  luaExecStr("if not (0.5 > 0) then error('0.5 > 0') end");
+  luaExecStr("if 0.5 < 0 then error('0.5 < 0') end");
+  luaExecStr("if not (0.50 >= 0) then error('0.50 >= 0') end");
+  luaExecStr("if 0.50 <= 0 then error('0.50 <= 0') end");
+  luaExecStr("if not (1.0 >= 1) then error('1.0 >= 1') end");
+  luaExecStr("if not (1.0 <= 1) then error('1.0 <= 1') end");
+  luaExecStr("if not (0.0 >= 0) then error('0.0 >= 0') end");
+  luaExecStr("if not (0.0 <= 0) then error('0.0 <= 0') end");
+  // mixed arithmetic must still yield floats; the fix only affects equality
+  luaExecStr("if math.type(0.5 + 0) ~= 'float' then error('0.5 + 0') end");
+  luaExecStr("if math.type(1.0 + 1) ~= 'float' then error('1.0 + 1') end");
+  luaExecStr("if math.type(1 / 2) ~= 'float' then error('1 / 2') end");
+  luaExecStr("if math.type(7.5 % 2) ~= 'float' then error('7.5 % 2') end");
+  luaExecStr("if math.type(0.5 * 2) ~= 'float' then error('0.5 * 2') end");
+}
+
 TEST(Lua, testLegacyNames)
 {
   MODEL_RESET();
@@ -241,6 +395,41 @@ TEST(Lua, ioSeek)
 
   luaExecStr(io_seek_tst);
   std::filesystem::remove(simuFatfsGetRealPath("seek-test.txt"));
+}
+
+#if defined(MODULE_BATTERY_SENSOR)
+// Fixed names, so scripts work whatever language the source names are in
+TEST(Lua, batterySensorFields)
+{
+  char lua[256];
+  for (auto f : {std::make_pair("tx-current", (int)MIXSRC_TX_BAT_CURRENT),
+                 std::make_pair("tx-power", (int)MIXSRC_TX_BAT_POWER)}) {
+    snprintf(lua, sizeof(lua),
+             "local info = getFieldInfo('%s')\n"
+             "if info == nil or info.id ~= %d then error('id') end\n"
+             "if math.type(getValue('%s')) ~= 'float' then error('float') end",
+             f.first, f.second, f.first);
+    EXPECT_TRUE(__luaExecStr(lua)) << f.first;
+  }
+}
+#endif
+
+TEST(Lua, setTelemetryValueUnits)
+{
+  MODEL_RESET();
+  allowNewSensors = true;
+
+  luaExecStr("assert(setTelemetryValue(0x5000, 0, 1, 42, UNIT_SECONDS, 0, 'Tim'))");
+  EXPECT_EQ(g_model.telemetrySensors[0].unit, UNIT_SECONDS);
+  EXPECT_STREQ(STR_VTELEMUNIT[UNIT_SECONDS], "s");
+  EXPECT_STREQ(STR_VTELEMUNIT[UNIT_MINUTES], "min");
+  EXPECT_STREQ(STR_VTELEMUNIT[UNIT_HOURS], "h");
+
+  // units that cannot be stored in a sensor fall back to raw
+  luaExecStr("assert(setTelemetryValue(0x5100, 0, 1, 7, 60, 0, 'Bad'))");
+  EXPECT_EQ(g_model.telemetrySensors[1].unit, UNIT_RAW);
+
+  allowNewSensors = false;
 }
 
 #endif   // #if defined(LUA)

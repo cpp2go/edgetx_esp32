@@ -51,6 +51,10 @@
   #include "flysky_ibus.h"
 #endif
 
+#if defined(AFHDS3)
+  #include "flysky_ibus2.h"
+#endif
+
 TelemetryItem telemetryItems[MAX_TELEMETRY_SENSORS];
 bool allowNewSensors;
 
@@ -553,6 +557,12 @@ int setTelemetryValue(TelemetryProtocol protocol, uint16_t id, uint8_t subId,
         break;
 #endif
 
+#if defined(AFHDS3)
+      case PROTOCOL_TELEMETRY_FLYSKY_IBUS2:
+        flySkyIbus2SetDefault(index, id, subId, instance);
+        break;
+#endif
+
 #if defined(AFHDS2) && defined(RADIO_NV14_FAMILY)
       case PROTOCOL_TELEMETRY_FLYSKY_NV14:
         flySkyNv14SetDefault(index, id, subId, instance);
@@ -662,8 +672,8 @@ const UnitConversionRule unitConversionTable[] = {
 
   { UNIT_MILLILITERS, UNIT_FLOZ,                   100,  2957},
 
-  { UNIT_RADIANS, UNIT_DEGREE,                   10000,   175}, // 1 rad = 57.29578 deg
-  { UNIT_DEGREE, UNIT_RADIANS,                     175, 10000}, // 1 deg = ‪0,0174533‬ rad
+  { UNIT_RADIANS, UNIT_DEGREE,                    1547,    27}, // 1 rad = 57.29578 deg (1547 / 27 = 57.2963)
+  { UNIT_DEGREE, UNIT_RADIANS,                      27,  1547}, // 1 deg = 0.0174533 rad (27 / 1547 = 0.0174531)
 
   { 0, 0, 0, 0}   // termination
 };

@@ -161,12 +161,16 @@ int OpenTxFirmware::getCapability(::Capability capability)
     case MaxVolume:
       return 23;
     case MaxContrast:
-      if (IS_TARANIS_SMALL(board))
+      if (Boards::getCapability(board, Board::LcdOLED))
+        return 254;
+      else if (IS_TARANIS_SMALL(board))
         return 30;
       else
         return 45;
     case MinContrast:
-      if (IS_TARANIS_X9(board))
+      if (Boards::getCapability(board, Board::LcdOLED))
+        return 2;
+      else if (IS_TARANIS_X9(board))
         return 0;
       else
         return 10;
@@ -329,8 +333,10 @@ int OpenTxFirmware::getCapability(::Capability capability)
               IS_RADIOMASTER_BOXER(board) || IS_RADIOMASTER_GX12(board) || IS_RADIOMASTER_MT12(board) ||
               IS_RADIOMASTER_POCKET(board) || IS_RADIOMASTER_TX12(board) || IS_RADIOMASTER_TX12_MK2(board) ||
               IS_RADIOMASTER_TX16S(board) || IS_RADIOMASTER_ZORRO(board) || IS_RADIOMASTER_TX15(board) || IS_JUMPER_T15PRO(board) ||
+              IS_JUMPER_T15H7(board) || IS_JUMPER_T18H7(board) ||
               IS_FLYSKY_PA01(board) || IS_FLYSKY_ST16(board) ||
-              IS_RADIOMASTER_TX16SMK3(board) || IS_JUMPER_T22(board));
+              IS_RADIOMASTER_TX16SMK3(board) || IS_JUMPER_T22(board)) || IS_RADIOMASTER_GX15(board) ||
+             IS_SENDUWING_H17(board) || IS_RADIOMASTER_GX10(board);
     case HasSoftwareSerialPower:
       return IS_RADIOMASTER_TX16S(board);
     case HasIntModuleMulti:
@@ -345,8 +351,12 @@ int OpenTxFirmware::getCapability(::Capability capability)
     case HasIntModuleELRS:
       return id.contains("internalelrs") || IS_RADIOMASTER_TX12_MK2(board) ||
              IS_IFLIGHT_COMMANDO8(board) || IS_RADIOMASTER_BOXER(board) ||
+             IS_IFLIGHT_C14(board) || IS_HELLORADIOSKY_V12(board) ||
+             IS_HELLORADIOSKY_V15(board) || IS_RADIOMASTER_TX16SMK3(board) ||
              IS_RADIOMASTER_POCKET(board) || IS_JUMPER_T20(board) ||
-             IS_RADIOMASTER_MT12(board) || IS_RADIOMASTER_TX15(board) || IS_JUMPER_T15PRO(board) || IS_JUMPER_T22(board);
+             IS_RADIOMASTER_MT12(board) || IS_RADIOMASTER_TX15(board) || IS_JUMPER_T15PRO(board) || IS_JUMPER_T15H7(board) || IS_JUMPER_T22(board) || IS_JUMPER_T18H7(board) ||
+             IS_SENDUWING_H17(board) || IS_RADIOMASTER_GX15(board) || IS_RADIOMASTER_GX10(board) ||
+             IS_RADIOMASTER_GX12(board);
     case HasIntModuleFlySky:
       return  id.contains("afhds2a") || id.contains("afhds3") ||
               IS_FLYSKY_NV14(board) || IS_FLYSKY_EL18(board) || IS_FAMILY_PL18(board);
@@ -652,6 +662,13 @@ void registerOpenTxFirmwares()
   registerOpenTxFirmware(firmware);
   addOpenTxRfOptions(firmware, FLEX);
 
+  /* HelloRadioSky V15 board */
+  firmware = new OpenTxFirmware(FIRMWAREID("v15"), Firmware::tr("HelloRadioSky V15"), BOARD_HELLORADIOSKY_V15);
+  addOpenTxCommonOptions(firmware);
+  addOpenTxFontOptions(firmware);
+  registerOpenTxFirmware(firmware);
+  addOpenTxRfOptions(firmware, FLEX);
+
   /* HelloRadioSky V16 board */
   firmware = new OpenTxFirmware(FIRMWAREID("v16"), Firmware::tr("HelloRadioSky V16"), BOARD_HELLORADIOSKY_V16);
   addOpenTxFrskyOptions(firmware);
@@ -759,6 +776,18 @@ void registerOpenTxFirmwares()
 
   /* Jumper T15 Pro board */
   firmware = new OpenTxFirmware(FIRMWAREID("t15pro"), Firmware::tr("Jumper T15 Pro"), BOARD_JUMPER_T15PRO);
+  addOpenTxFrskyOptions(firmware);
+  addOpenTxRfOptions(firmware, FLEX);
+  registerOpenTxFirmware(firmware);
+
+  /* Jumper T15 H7 board */
+  firmware = new OpenTxFirmware(FIRMWAREID("t15h7"), Firmware::tr("Jumper T15 H7"), BOARD_JUMPER_T15H7);
+  addOpenTxFrskyOptions(firmware);
+  addOpenTxRfOptions(firmware, FLEX);
+  registerOpenTxFirmware(firmware);
+
+  /* Jumper T18 H7 board */
+  firmware = new OpenTxFirmware(FIRMWAREID("t18h7"), Firmware::tr("Jumper T18 H7"), BOARD_JUMPER_T18H7);
   addOpenTxFrskyOptions(firmware);
   addOpenTxRfOptions(firmware, FLEX);
   registerOpenTxFirmware(firmware);
@@ -872,6 +901,19 @@ void registerOpenTxFirmwares()
   firmware->addOptionsGroup({opt_bt, opt_internal_gps});
   registerOpenTxFirmware(firmware);
 
+  /* Radiomaster GX15 board */
+  firmware = new OpenTxFirmware(FIRMWAREID("gx15"), Firmware::tr("Radiomaster GX15"), BOARD_RADIOMASTER_GX15);
+  addOpenTxFrskyOptions(firmware);
+  addOpenTxRfOptions(firmware, FLEX);
+  firmware->addOptionsGroup({opt_bt, opt_internal_gps});
+  registerOpenTxFirmware(firmware);
+
+  /* Radiomaster GX10 board */
+  firmware = new OpenTxFirmware(FIRMWAREID("gx10"), Firmware::tr("Radiomaster GX10"), BOARD_RADIOMASTER_GX10);
+  addOpenTxFrskyOptions(firmware);
+  addOpenTxRfOptions(firmware, FLEX);
+  registerOpenTxFirmware(firmware);
+
   /* Radiomaster TX16S board */
   firmware = new OpenTxFirmware(FIRMWAREID("tx16s"), Firmware::tr("Radiomaster TX16S / SE / Hall / Masterfire"), BOARD_RADIOMASTER_TX16S);
   addOpenTxFrskyOptions(firmware);
@@ -897,6 +939,12 @@ void registerOpenTxFirmwares()
   addOpenTxFontOptions(firmware);
   registerOpenTxFirmware(firmware);
   addOpenTxRfOptions(firmware, FLEX + AFHDS2A + AFHDS3);
+
+  /* Senduwing H17 board */
+  firmware = new OpenTxFirmware(FIRMWAREID("h17"), Firmware::tr("Senduwing H17"), BOARD_SENDUWING_H17);
+  addOpenTxFrskyOptions(firmware);
+  addOpenTxRfOptions(firmware, FLEX);
+  registerOpenTxFirmware(firmware);
 
   Firmware::sortRegisteredFirmwares();
   Firmware::setDefaultVariant(Firmware::getFirmwareForFlavour("tx16s"));

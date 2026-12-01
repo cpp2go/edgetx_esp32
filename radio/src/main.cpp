@@ -169,55 +169,22 @@ void handleUsbConnection()
   const tmr10ms_t now = get_tmr10ms();
 #endif
 
-  if (!plugged) {
-    if (_pluggedUsb || usbStarted()) {
-      TRACE("USB disconnected, resetting state");
-      closeUsbMenu();
-
-      const usbMode previousMode = static_cast<usbMode>(getSelectedUsbMode());
-#if defined(COLORLCD)
-      const bool hasStorageWindow = (usbConnectedWindow != nullptr);
-      if (usbConnectedWindow) {
-        usbConnectedWindow->deleteLater();
-        usbConnectedWindow = nullptr;
-      }
-#else
-      const bool hasStorageWindow = false;
+  if (_pluggedUsb && !usbPlugged()) {
+    TRACE("USB unplugged");
+    closeUsbMenu();
+    _pluggedUsb = false;
+#if defined(USB_CHARGE_CONTROL)
+    usbChargerEnableCharge(true);
 #endif
-
-      if (usbStarted()) {
-        usbStop();
-        TRACE("USB stopped");
-        if (previousMode == USB_SERIAL_MODE) {
-          serialStop(SP_VCP);
-        }
-      }
-
-      if (previousMode == USB_MASS_STORAGE_MODE || hasStorageWindow) {
-        edgeTxResume();
-#if !defined(COLORLCD)
-        pushEvent(EVT_ENTRY);
-#endif
-      }
-
-      TRACE("reset selected USB mode");
-      setSelectedUsbMode(USB_UNSELECTED_MODE);
-      _pluggedUsb = false;
-      _usbDisabled = false;
-#if defined(ESP_PLATFORM)
-      // Give USB stack and SD layer a short window before allowing re-start.
-      usbStoppedAt = now;
-#endif
-      return;
-    }
-  }
-
-  // Note: the unplug transition is fully handled by the (!plugged) block above
-  // (which returns), so only the plug transition needs handling here.
-  if (!_pluggedUsb && plugged) {
+  } else if (!_pluggedUsb && usbPlugged()) {
     TRACE("USB plugged");
     _pluggedUsb = true;
     _usbDisabled = false;
+#if defined(USB_CHARGE_CONTROL)
+    // Apply on plug, not on usbStart(): the mode popup can sit open for a long
+    // time and the radio would charge until a mode is picked
+    usbChargerEnableCharge(!g_eeGeneral.usbChargeDisabled);
+#endif
   }
 
   #if defined(ESP_PLATFORM)
@@ -649,6 +616,8 @@ void guiMain(event_t evt)
 // from logs.cpp
 void initLoggingTimer();
 
+__attribute__((weak)) void customUIActions() {}
+
 void perMain()
 {
   DEBUG_TIMER_START(debugTimerPerMain1);
@@ -743,6 +712,10 @@ void perMain()
 #if defined(GUI)
   DEBUG_TIMER_START(debugTimerGuiMain);
 #if defined(COLORLCD)
+
+  // Radio specific UI actions
+  customUIActions();
+
   guiMain(0);
   // For color screens show a popup deferred from another task
   show_ui_popup();

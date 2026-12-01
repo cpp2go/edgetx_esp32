@@ -37,7 +37,7 @@
 
 #if defined(OLED_SCREEN)
   #define LCD_CONTRAST_OFFSET            0
-#elif defined(RADIO_FAMILY_JUMPER_T12) || defined(MANUFACTURER_RADIOMASTER) || defined(RADIO_COMMANDO8) || defined(RADIO_TPRO) || defined(RADIO_T12MAX) || defined(RADIO_V14) || defined(RADIO_V14LCD)
+#elif defined(RADIO_FAMILY_JUMPER_T12) || defined(MANUFACTURER_RADIOMASTER) || defined(RADIO_COMMANDO8) || defined(RADIO_TPRO) || defined(RADIO_T12MAX) || defined(RADIO_V14LCD)
   #define LCD_CONTRAST_OFFSET            -10
 #else
   #define LCD_CONTRAST_OFFSET            160
@@ -127,6 +127,30 @@ void lcdPageSet(unsigned char page)
 {
   lcdWriteCommand(0xb0 + page);
 }
+
+// GDDRAM powers up random. Display ON at full contrast would show it until
+// the first refresh, so blank it first.
+static void lcdClearRam()
+{
+  for (uint8_t page = 0; page < LCD_H / 8; page++) {
+    lcdPageSet(page);
+    lcdColumnSet(0);
+    LCD_A0_HIGH();
+    LCD_NCS_LOW();
+    for (uint8_t col = 0; col < LCD_W; col++) {
+      while ((LCD_SPI->SR & SPI_SR_TXE) == 0) {
+        // Wait
+      }
+      LCD_SPI->DR = 0;
+    }
+    while (LCD_SPI->SR & SPI_SR_BSY) {
+      // Wait
+    }
+    (void)LCD_SPI->DR;
+    (void)LCD_SPI->SR;
+    LCD_NCS_HIGH();
+  }
+}
 #endif
 
 #if LCD_W == 128
@@ -177,7 +201,7 @@ void lcdStart()
     lcdWriteCommand(0x0A); // Set Vop
     lcdWriteCommand(0xa6); // Set display mode
 #else
-  #if defined(RADIO_V14) || defined(RADIO_V14LCD)
+  #if defined(RADIO_V14LCD)
     lcdWriteCommand(0xe2); // (14) Soft reset
     lcdWriteCommand(0xa1); // Set seg
     lcdWriteCommand(0xc0);  // Set com
@@ -425,6 +449,9 @@ void lcdInitFinish()
   }
 
   lcdStart();
+#if defined(SSD1309_LCD)
+  lcdClearRam();
+#endif
   lcdWriteCommand(0xAF); // dc2=1, IC into exit SLEEP MODE, dc3=1 gray=ON, dc4=1 Green Enhanc mode disabled
   delay_ms(20); // needed for internal DC-DC converter startup
 }
@@ -439,7 +466,7 @@ void lcdSetRefVolt(uint8_t val)
   WAIT_FOR_DMA_END();
 #endif
 
-#if defined(RADIO_V14) || defined(RADIO_V14LCD)
+#if defined(RADIO_V14LCD)
   lcdWriteCommand(0x81);                      // Set Vop
   lcdWriteCommand(val+LCD_CONTRAST_OFFSET+20);// 0-255
 #else

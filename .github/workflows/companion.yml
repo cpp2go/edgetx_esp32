@@ -12,8 +12,11 @@ on:
       - '.github/workflows/linux_cpn.yml'
       - '.github/workflows/macosx_cpn.yml'
       - '.github/workflows/win_cpn-64.yml'
+      - '.github/actions/build_companion/**'
       - 'companion/**'
       - 'tools/build-companion.sh'
+      - 'cmake/FetchRsDfu.cmake'
+      - 'CMakeLists.txt'
 
   pull_request:
     branches:

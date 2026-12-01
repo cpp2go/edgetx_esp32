@@ -121,7 +121,7 @@ bool isTelemetryFieldAvailable(int index)
 uint8_t getTelemetrySensorsCount()
 {
   uint8_t count = 0;
-  for (auto telemetrySensor : g_model.telemetrySensors) {
+  for (const auto& telemetrySensor : g_model.telemetrySensors) {
     if (telemetrySensor.isAvailable()) {
       ++count;
     }
@@ -1041,12 +1041,11 @@ bool isExternalModuleAvailable(int moduleType)
     return false;
 #endif
 
-#if !defined(HARDWARE_EXTERNAL_MODULE_SIZE_STD)
+#if !defined(HARDWARE_EXTERNAL_MODULE_SIZE_STD)  // Ignore Standard Size modules
   if (moduleType == MODULE_TYPE_R9M_PXX1 ||
       moduleType == MODULE_TYPE_R9M_PXX2 ||
       moduleType == MODULE_TYPE_XJT_PXX1 ||
-      moduleType == MODULE_TYPE_DSM2 ||
-      moduleType == MODULE_TYPE_LEMON_DSMP )
+      moduleType == MODULE_TYPE_DSM2)
     return false;
 #endif
 
@@ -1083,6 +1082,10 @@ bool isExternalModuleAvailable(int moduleType)
      return false;
 #endif
 
+#if !defined(DSMP)
+  if (moduleType == MODULE_TYPE_LEMON_DSMP) return false;
+#endif
+
 #if !defined(SBUS)
   if (moduleType == MODULE_TYPE_SBUS)
     return false;
@@ -1111,15 +1114,10 @@ bool isExternalModuleAvailable(int moduleType)
     return false;
 #endif
 
-#if !defined(AFHDS2)
+  // AFHDS2A is the NV14 internal RF chip protocol: no external module
+  // speaks it and the driver only supports the internal module
   if (moduleType == MODULE_TYPE_FLYSKY_AFHDS2A)
     return false;
-#endif
-
-#if !defined(AFHDS3)
-  if (moduleType == MODULE_TYPE_FLYSKY_AFHDS3)
-    return false;
-#endif
 
 #if !defined(EXTERNAL_MODULE_ESPNOW)
   if (moduleType == MODULE_TYPE_ESPNOW)
@@ -1185,7 +1183,7 @@ bool isTrainerModeAvailable(int mode)
 #endif
 
   if (mode == TRAINER_MODE_MASTER_SERIAL) {
-    return serialGetModePort(UART_MODE_SBUS_TRAINER) >= 0;
+    return serialGetSbusTrainerPort() >= 0;
   }
 
   if ((mode == TRAINER_MODE_MASTER_BLUETOOTH ||
@@ -1439,25 +1437,25 @@ void setPotType(int index, int value)
 
 uint8_t MODULE_BIND_ROWS(int moduleIdx)
 {
-  if (isModuleELRS(moduleIdx) && CRSF_ELRS_MIN_VER(moduleIdx, 3, 4))
-    return 1;
+  if (isModuleELRS(moduleIdx) && CRSF_ELRS_MIN_VER(moduleIdx, 3, 4)) return 1;
 
-  if (isModuleCrossfire(moduleIdx))
-    return 0;
+  if (isModuleCrossfire(moduleIdx)) return 0;
 
   if (isModuleMultimodule(moduleIdx)) {
     if (IS_RX_MULTI(moduleIdx))
       return 1;
     else
       return 2;
-  }
-  else if (isModuleXJTD8(moduleIdx) || isModuleSBUS(moduleIdx) || isModuleAFHDS3(moduleIdx) || isModuleDSMP(moduleIdx)) {
+  } else if (isModuleAFHDS3(moduleIdx)) {
+    // Bind only: no receiver number, no range check
+    return 0;
+  } else if (isModuleXJTD8(moduleIdx) || isModuleSBUS(moduleIdx)) {
     return 1;
-  }
-  else if (isModulePPM(moduleIdx) || isModulePXX1(moduleIdx) || isModulePXX2(moduleIdx) || isModuleDSM2(moduleIdx)) {
+  } else if (isModulePPM(moduleIdx) || isModulePXX1(moduleIdx) ||
+             isModulePXX2(moduleIdx) || isModuleDSM2(moduleIdx) ||
+             isModuleDSMP(moduleIdx)) {
     return 2;
-  }
-  else {
+  } else {
     return HIDDEN_ROW;
   }
 }
@@ -1471,15 +1469,15 @@ uint8_t MODULE_CHANNELS_ROWS(int moduleIdx)
   else if (isModuleMultimodule(moduleIdx)) {
     if (IS_RX_MULTI(moduleIdx))
       return HIDDEN_ROW;
-    else if (g_model.moduleData[moduleIdx].multi.rfProtocol == MODULE_SUBTYPE_MULTI_DSM2)
+    else if (g_model.moduleData[moduleIdx].multi.rfProtocol ==
+             MODULE_SUBTYPE_MULTI_DSM2)
       return 1;
     else
       return 0;
   }
 #endif
   else if (isModuleDSM2(moduleIdx) || isModuleCrossfire(moduleIdx) ||
-             isModuleGhost(moduleIdx) || isModuleSBUS(moduleIdx) ||
-             isModuleDSMP(moduleIdx)) {
+           isModuleGhost(moduleIdx) || isModuleSBUS(moduleIdx)) {
     // fixed number of channels
     return 0;
   } else {

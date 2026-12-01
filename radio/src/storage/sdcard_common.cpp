@@ -39,40 +39,42 @@ void getModelPath(char * path, const char * filename, const char* pathName)
   strcpy(&path[len + 1], filename);
 }
 
-void storageEraseAll(bool warn)
+static void forceSave()
 {
-  TRACE("storageEraseAll");
-
-#if defined(COLORLCD)
-  // the theme has not been loaded before
-  ThemePersistance::instance()->loadDefaultTheme();
-#endif
-
-  // Init backlight mode before entering alert screens
-  requiredBacklightBright = BACKLIGHT_FORCED_ON;
-
-#if defined(PCBHORUS)
-  g_eeGeneral.blOffBright = 20;
-#endif
-
-  if (warn) {
-    ALERT(STR_STORAGE_WARNING, STR_BAD_RADIO_DATA, AU_BAD_RADIODATA);
-  }
-
-  RAISE_ALERT(STR_STORAGE_WARNING, STR_STORAGE_FORMAT, STR_PRESS_ANY_KEY_TO_SKIP, AU_NONE);
-
-  storageFormat();
   storageDirty(EE_GENERAL);
   storageDirty(EE_MODEL);
   storageCheck(true);
 }
 
-void storageFormat()
+static void storageFormat()
 {
   sdCheckAndCreateDirectory(RADIO_PATH);
   sdCheckAndCreateDirectory(MODELS_PATH);
   generalDefault();
   setModelDefaults();
+}
+
+static void storageEraseAll()
+{
+  TRACE("storageEraseAll");
+
+  // g_eeGeneral was zeroed, so restore display defaults
+#if defined(COLORLCD)
+  // the theme has not been loaded before
+  ThemePersistance::instance()->loadDefaultTheme();
+  g_eeGeneral.blOffBright = 20;
+#elif defined(LCD_CONTRAST_DEFAULT)
+  g_eeGeneral.contrast = LCD_CONTRAST_DEFAULT;
+#endif
+
+  // Init backlight mode before entering alert screens
+  requiredBacklightBright = BACKLIGHT_FORCED_ON;
+
+  ALERT(STR_STORAGE_WARNING, STR_BAD_RADIO_DATA, AU_BAD_RADIODATA);
+  ALERT(STR_STORAGE_WARNING, STR_STORAGE_FORMAT, AU_NONE);
+
+  storageFormat();
+  forceSave();
 }
 
 void storageCheck(bool immediately)
@@ -161,10 +163,7 @@ const char * createModel()
   if (index > 0) {
     setModelDefaults(index);
     memcpy(g_eeGeneral.currModelFilename, filename, sizeof(g_eeGeneral.currModelFilename));
-
-    storageDirty(EE_GENERAL);
-    storageDirty(EE_MODEL);
-    storageCheck(true);
+    forceSave();
   }
 
   postModelLoad(false);
@@ -210,7 +209,7 @@ void storageReadAll()
   g_eeGeneral.modelCustomScriptsDisabled = true;
   
   if (loadRadioSettings() != nullptr) {
-    storageEraseAll(true);
+    storageEraseAll();
   }
 #if !defined(STORAGE_MODELSLIST)
   else {

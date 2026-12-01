@@ -181,6 +181,7 @@
 #define STR_FLYSKY_PULSE_PROTO currentLangStrings->STR_FLYSKY_PULSE_PROTO
 #define STR_FLYSKY_SERIAL_PROTO currentLangStrings->STR_FLYSKY_SERIAL_PROTO
 #define STR_FONT_SIZES currentLangStrings->STR_FONT_SIZES
+#define STR_GPS_URI_TYPES currentLangStrings->STR_GPS_URI_TYPES
 #define STR_LABELS_MATCH_MODE currentLangStrings->STR_LABELS_MATCH_MODE
 #define STR_LABELS_SELECT_MODE currentLangStrings->STR_LABELS_SELECT_MODE
 #define STR_SORT_ORDERS currentLangStrings->STR_SORT_ORDERS
@@ -244,6 +245,7 @@
 // Main Menu
 
 #if defined(PDM_CLOCK)
+#define STR_AUTO_TRIM currentLangStrings->STR_AUTO_TRIM
 #define STR_MIC_RECORDER currentLangStrings->STR_MIC_RECORDER
 #define STR_PUSH_TO_RECORD currentLangStrings->STR_PUSH_TO_RECORD
 #define STR_RECORD currentLangStrings->STR_RECORD
@@ -254,6 +256,8 @@
 #define STR_SAVED currentLangStrings->STR_SAVED
 #define STR_SAVE_AS currentLangStrings->STR_SAVE_AS
 #define STR_OPEN_ERROR currentLangStrings->STR_OPEN_ERROR
+#define STR_TRIM_END currentLangStrings->STR_TRIM_END
+#define STR_TRIM_START currentLangStrings->STR_TRIM_START
 #endif
 
 #else // !COLORLCD
@@ -359,8 +363,7 @@
 #define STR_AFHDS3_ACTUAL_POWER currentLangStrings->STR_AFHDS3_ACTUAL_POWER
 #define STR_AFHDS3_ONE_TO_MANY currentLangStrings->STR_AFHDS3_ONE_TO_MANY
 #define STR_AFHDS3_ONE_TO_ONE_TELEMETRY currentLangStrings->STR_AFHDS3_ONE_TO_ONE_TELEMETRY
-#define STR_AFHDS3_POWER_SOURCE currentLangStrings->STR_AFHDS3_POWER_SOURCE
-#define STR_AFHDS3_RX_FREQ currentLangStrings->STR_AFHDS3_RX_FREQ
+#define STR_IBUS2_SENSORS_MODE_ONLY currentLangStrings->STR_IBUS2_SENSORS_MODE_ONLY
 #endif
 
 #if defined(BLUETOOTH)
@@ -955,6 +958,8 @@
 #define STR_SPLASHSCREEN currentLangStrings->STR_SPLASHSCREEN
 #define STR_SPORT_UPDATE_POWER_MODE currentLangStrings->STR_SPORT_UPDATE_POWER_MODE
 #define STR_SRC_BATT currentLangStrings->STR_SRC_BATT
+#define STR_SRC_BAT_CURRENT currentLangStrings->STR_SRC_BAT_CURRENT
+#define STR_SRC_BAT_POWER currentLangStrings->STR_SRC_BAT_POWER
 #define STR_SRC_GPS currentLangStrings->STR_SRC_GPS
 #define STR_SRC_LIGHT currentLangStrings->STR_SRC_LIGHT
 #define STR_SRC_TIME currentLangStrings->STR_SRC_TIME
@@ -1037,6 +1042,7 @@
 #define STR_UPDATE_RX_OPTIONS currentLangStrings->STR_UPDATE_RX_OPTIONS
 #define STR_UPDATE_TX_OPTIONS currentLangStrings->STR_UPDATE_TX_OPTIONS
 #define STR_US currentLangStrings->STR_US
+#define STR_USB_CHARGE currentLangStrings->STR_USB_CHARGE
 #define STR_USB_JOYSTICK currentLangStrings->STR_USB_JOYSTICK
 #define STR_USB_MASS_STORAGE currentLangStrings->STR_USB_MASS_STORAGE
 #define STR_USB_SERIAL currentLangStrings->STR_USB_SERIAL

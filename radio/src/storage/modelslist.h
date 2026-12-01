@@ -43,7 +43,7 @@
 
 #define DEFAULT_MODEL_SORT NAME_ASC
 
-struct ModelData;
+struct ModelHeader;
 struct ModuleData;
 
 struct SimpleModuleData {
@@ -80,19 +80,13 @@ class ModelCell
 
   void setModelName(char *name);
   void setModelName(char *name, uint8_t len);
-  void setRfData(ModelData *model);
+  void setRfData(ModelHeader *header, ModuleData* moduleData);
 
   void setModelId(uint8_t moduleIdx, uint8_t id);
   void setRfModuleData(uint8_t moduleIdx, ModuleData *modData);
   bool fetchRfData();
 };
 
-typedef struct {
-  std::string icon;
-  // Anything else?
-} SLabelDetail;
-
-typedef std::vector<std::pair<uint16_t, ModelCell *>> ModelLabelsVector;
 typedef std::vector<std::string> LabelsVector;
 typedef std::vector<ModelCell *> ModelsVector;
 typedef enum {
@@ -163,6 +157,15 @@ class ModelMap : protected std::multimap<uint16_t, ModelCell *>
                           const std::string &from,
                           const std::string &to);
 
+  bool writeModelLabels(ModelCell*, const char*);
+
+  void clear()
+  {
+    _isDirty = true;
+    labels.clear();
+    std::multimap<uint16_t, ModelCell *>::clear();
+  }
+
  protected:
   ModelsSortBy _sortOrder = DEFAULT_MODEL_SORT;
   bool _isDirty = true;
@@ -174,13 +177,6 @@ class ModelMap : protected std::multimap<uint16_t, ModelCell *>
       ModelCell *);  // Should only be called from ModelsList remove model
   bool updateModelFile(ModelCell *);
   void sortModelsBy(ModelsVector &mv, ModelsSortBy sortby);
-
-  void clear()
-  {
-    _isDirty = true;
-    labels.clear();
-    std::multimap<uint16_t, ModelCell *>::clear();
-  }
 
   int getIndexByLabel(const std::string &str)
   {
@@ -249,8 +245,6 @@ class ModelsList : public ModelsVector
   bool loadYaml();
   bool loadYamlDirScanner();
 };
-
-ModelLabelsVector getUniqueLabels();
 
 extern ModelsList modelslist;
 extern ModelMap modelslabels;

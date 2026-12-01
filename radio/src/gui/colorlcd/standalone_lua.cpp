@@ -41,7 +41,7 @@ LuaMemTracer lsStandaloneTrace;
 
 static void luaStandaloneHook(lua_State * L, lua_Debug *ar)
 {
-  else if (ar->event == LUA_HOOKLINE) {
+  if (ar->event == LUA_HOOKLINE) {
     lua_getinfo(L, "nSl", ar);
     LuaMemTracer * tracer = &lsStandaloneTrace;
     if (tracer->alloc || tracer->free) {
@@ -160,14 +160,6 @@ StandaloneLuaWindow::StandaloneLuaWindow(bool useLvgl, int initFn, int runFn) :
                       FONT(L) | COLOR_THEME_PRIMARY2 | CENTERED);
     lv_obj_clear_flag(lvobj, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(lvobj, LV_OBJ_FLAG_CLICK_FOCUSABLE);
-
-#if !defined(ESP_PLATFORM)
-    // attach() binds the object to the group of the layer it pushes (below).
-    // On ESP32 the pre-push copy is skipped: it would flip edit mode on the
-    // page group we are about to leave, which is exactly the state Layer::pop
-    // captures and restores on exit.
-    lv_group_add_obj(lv_group_get_default(), lvobj);
-    lv_group_set_editing(lv_group_get_default(), true);
 #endif
   }
 
@@ -313,9 +305,10 @@ void StandaloneLuaWindow::iterateScript()
           if (scriptResult != 0) {
             deleteLater();
           } else {
-            if (useLvglLayout() && !hasError) {
+            if (useLvglLayout() && !scriptDisabled) {
               PROTECT_LUA() {
-                if (!callRefs(lsStandalone)) {
+                // callRefs reports its own errors; avoid reporting twice
+                if (!callRefs(lsStandalone) && !scriptDisabled) {
                   luaShowError();
                 }
               } else {
@@ -425,15 +418,16 @@ void StandaloneLuaWindow::luaShowError()
 {
   if (runFunction != LUA_REFNIL) luaL_unref(lsStandalone, LUA_REGISTRYINDEX, runFunction);
   runFunction = LUA_REFNIL;
-  hasError = true;
+  scriptDisabled = true;
   extern void luaError(lua_State *L, uint8_t error);
   luaError(lsStandalone, SCRIPT_SYNTAX_ERROR);
 }
 
 void StandaloneLuaWindow::showError(bool firstCall, const char* title, const char* msg)
 {
+  if (runFunction != LUA_REFNIL) luaL_unref(lsStandalone, LUA_REGISTRYINDEX, runFunction);
   runFunction = LUA_REFNIL;
-  hasError = true;
+  scriptDisabled = true;
   if (!errorModal) {
     lv_obj_set_scroll_dir(lvobj, LV_DIR_NONE);
     errorModal = lv_obj_create(lvobj);

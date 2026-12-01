@@ -220,6 +220,9 @@ ModelOutputsPage::ModelOutputsPage(PageDef& pageDef) :
 
 void ModelOutputsPage::build(Window* window)
 {
+  // build() runs again each time the tab is re-selected
+  outputButtons.clear();
+
   window->padAll(PAD_ZERO);
   window->padBottom(PAD_LARGE);
 
@@ -228,7 +231,7 @@ void ModelOutputsPage::build(Window* window)
         STR_TRIMS2OFFSETS, STR_ADD_ALL_TRIMS_TO_SUBTRIMS,
         [=] {
           moveTrimsToOffsets();
-          for (int i = 0; i < outputButtons.size(); i += 1)
+          for (size_t i = 0; i < outputButtons.size(); i += 1)
             outputButtons[i]->refresh();
         });
     return 0;

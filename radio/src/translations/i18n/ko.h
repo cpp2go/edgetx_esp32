@@ -313,6 +313,14 @@
 #define TR_VTELEMUNIT_28               "us"
 #define TR_VTELEMUNIT_29               "km"
 #define TR_VTELEMUNIT_30               "dBm"
+#define TR_VTELEMUNIT_31               ""
+#define TR_VTELEMUNIT_32               ""
+#define TR_VTELEMUNIT_33               ""
+#define TR_VTELEMUNIT_34               ""
+#define TR_VTELEMUNIT_35               ""
+#define TR_VTELEMUNIT_36               "h"
+#define TR_VTELEMUNIT_37               "min"
+#define TR_VTELEMUNIT_38               "s"
 
 #define TR_VTELEMSCREENTYPE_1         "없음"
 #define TR_VTELEMSCREENTYPE_2         "숫자"
@@ -368,6 +376,8 @@
 #define TR_CYC_VSRCRAW_3            "사이클릭3"
 
 #define TR_SRC_BATT                   "배터리"
+#define TR_SRC_BAT_CURRENT            "BatI"
+#define TR_SRC_BAT_POWER              "BatP"
 #define TR_SRC_TIME                   "시간"
 #define TR_SRC_GPS                    "GPS"
 #define	TR_SRC_LIGHT                  "Ambient light"
@@ -734,12 +744,11 @@
 #define TR_MULTI_SERVOFREQ              TR("서보 속도", "서보 업데이트 속도")
 #define TR_MULTI_MAX_THROW              TR("최대 스로우", "최대 이동량 허용")
 #define TR_MULTI_RFCHAN                 TR("RF 채널", "RF 채널 선택")
-#define TR_AFHDS3_RX_FREQ               TR("수신기 주파수", "수신기 RF 주파수")
 #define TR_AFHDS3_ONE_TO_ONE_TELEMETRY  TR("단일/텔레메트리", "Unicast/텔레메트리 모드")
 #define TR_AFHDS3_ONE_TO_MANY           "멀티캐스트"
 
 #define TR_AFHDS3_ACTUAL_POWER          TR("실제 출력", "실제 RF 출력")
-#define TR_AFHDS3_POWER_SOURCE          TR("전원 소스", "전원 공급 방식")
+#define TR_IBUS2_SENSORS_MODE_ONLY     "Only in the iBUS2 mode can the sensors be set."
 #define TR_FLYSKY_TELEMETRY             TR("FlySky RSSI 값", "RSSI 값을 리스케일 없이 사용")
 #define TR_GPS_COORDS_FORMAT            TR("GPS 좌표", "좌표 표시 형식")
 #define TR_VARIO                        TR("바리오", "수직 속도계")
@@ -821,6 +830,8 @@
 #define TR_SPECTRUM_ANALYSER_INT          "스펙트럼 분석 (내부)"
 #define TR_GHOST_MODULE_CONFIG         "Ghost module config"
 #define TR_GPS_MODEL_LOCATOR           "GPS model locator"
+#define TR_GPS_URI_STANDARD            "Standard"
+#define TR_GPS_URI_APPLE_MAPS          "Apple Maps"
 #define TR_REFRESH                     "Refresh"
 #define TR_SDCARD_FULL                    "SD 카드가 가득 찼습니다"
 
@@ -1020,6 +1031,9 @@
 #define TR_GET_READY                   "준비하세요..."
 #define TR_SAVED                       "저장됨:"
 #define TR_SAVE_AS                     "다른 이름으로 저장"
+#define TR_AUTO_TRIM                   "Auto-trim"
+#define TR_TRIM_START                  "Trim start"
+#define TR_TRIM_END                    "Trim end"
 #define TR_OPEN_ERROR                  "열기 오류"
 
 #define TR_TURN_OFF_RECEIVER              "수신기 전원 끄기"
@@ -1029,6 +1043,7 @@
 #define TR_SENSOR                         "센서"
 #define TR_COUNTRY_CODE                   "국가 코드"
 #define TR_USBMODE                        "USB 모드"
+#define TR_USB_CHARGE                 "전원 켜짐 시 충전"
 #define TR_JACK_MODE                      "잭 모드"
 #define TR_VOICE_LANGUAGE                 "음성 언어"
 #define TR_TEXT_LANGUAGE               "Text language"

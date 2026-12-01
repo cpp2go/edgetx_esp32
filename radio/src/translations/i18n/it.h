@@ -313,6 +313,14 @@
 #define TR_VTELEMUNIT_28               "us"
 #define TR_VTELEMUNIT_29               "km"
 #define TR_VTELEMUNIT_30               "dBm"
+#define TR_VTELEMUNIT_31               ""
+#define TR_VTELEMUNIT_32               ""
+#define TR_VTELEMUNIT_33               ""
+#define TR_VTELEMUNIT_34               ""
+#define TR_VTELEMUNIT_35               ""
+#define TR_VTELEMUNIT_36               "h"
+#define TR_VTELEMUNIT_37               "min"
+#define TR_VTELEMUNIT_38               "s"
 
 #define TR_VTELEMSCREENTYPE_1          "Niente"
 #define TR_VTELEMSCREENTYPE_2          "Valori"
@@ -370,6 +378,8 @@
 #define TR_CYC_VSRCRAW_3              "CYC3"
 
 #define TR_SRC_BATT                     "Batt"
+#define TR_SRC_BAT_CURRENT              "BatI"
+#define TR_SRC_BAT_POWER                "BatP"
 #define TR_SRC_TIME                     "Time"
 #define TR_SRC_GPS                      "GPS"
 #define	TR_SRC_LIGHT                    "Luce ambiente"
@@ -707,11 +717,10 @@
 #define TR_MULTI_SERVOFREQ              TR("Servo rate", "Aggiorna servo rate")
 #define TR_MULTI_MAX_THROW              TR("Escurs. mass.", "Abilita escurs. mass.")
 #define TR_MULTI_RFCHAN                 TR("Canale RF", "Selez. canale RF")
-#define TR_AFHDS3_RX_FREQ               TR("RX freq.", "RX frequenza")
 #define TR_AFHDS3_ONE_TO_ONE_TELEMETRY  TR("Unicast/Tel.", "Unicast/Telemetria")
 #define TR_AFHDS3_ONE_TO_MANY           "Multicast"
 #define TR_AFHDS3_ACTUAL_POWER          TR("Pot. att.", "Potenza Attuale")
-#define TR_AFHDS3_POWER_SOURCE          TR("Fonte pot.", "Fonte Potenza")
+#define TR_IBUS2_SENSORS_MODE_ONLY     "Only in the iBUS2 mode can the sensors be set."
 #define TR_FLYSKY_TELEMETRY             TR("FlySky RSSI #", "Usa valore RSSI FlySky senza scalare")
 #define TR_GPS_COORDS_FORMAT            TR("GPS Coords", "Formato Coordinate")
 #define TR_VARIO                        TR("Vario", "Variometro")
@@ -791,6 +800,8 @@
 #define TR_SPECTRUM_ANALYSER_INT        "Spettro (INT)"
 #define TR_GHOST_MODULE_CONFIG         "Config. modulo Ghost"
 #define TR_GPS_MODEL_LOCATOR           "Trova modello con GPS"
+#define TR_GPS_URI_STANDARD            "Standard"
+#define TR_GPS_URI_APPLE_MAPS          "Apple Maps"
 #define TR_REFRESH                     "Ricarica"
 #define TR_SDCARD_FULL                  "Scheda SD piena"
 #define TR_SDCARD_FULL_EXT  TR_BW_COL(TR_SDCARD_FULL "\036Log e screenshot" LCDW_128_LINEBREAK "disattivati", TR_SDCARD_FULL "\nLog e screenshot disattivati")
@@ -981,6 +992,9 @@
 #define TR_GET_READY                   "Preparati..."
 #define TR_SAVED                       "Salvato:"
 #define TR_SAVE_AS                     "Salva come"
+#define TR_AUTO_TRIM                   "Auto-taglio"
+#define TR_TRIM_START                  "Taglia inizio"
+#define TR_TRIM_END                    "Taglia fine"
 #define TR_OPEN_ERROR                  "Errore apertura"
 #define TR_TURN_OFF_RECEIVER            "Spegni la RX"
 #define TR_STOPPING                     "Fermando..."
@@ -989,6 +1003,7 @@
 #define TR_SENSOR                       "SENSORE"
 #define TR_COUNTRY_CODE                 TR("Cod. Paese", "Codice del Paese")
 #define TR_USBMODE                      "Modo USB"
+#define TR_USB_CHARGE                 "Carica con radio accesa"
 #define TR_JACK_MODE                    "Modo JACK"
 #define TR_VOICE_LANGUAGE               "Lingua vocale"
 #define TR_TEXT_LANGUAGE               "Lingua testo"

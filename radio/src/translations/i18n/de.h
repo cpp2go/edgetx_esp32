@@ -315,6 +315,14 @@
 #define TR_VTELEMUNIT_28               "us"
 #define TR_VTELEMUNIT_29               "km"
 #define TR_VTELEMUNIT_30               "dBm"
+#define TR_VTELEMUNIT_31               ""
+#define TR_VTELEMUNIT_32               ""
+#define TR_VTELEMUNIT_33               ""
+#define TR_VTELEMUNIT_34               ""
+#define TR_VTELEMUNIT_35               ""
+#define TR_VTELEMUNIT_36               "h"
+#define TR_VTELEMUNIT_37               "min"
+#define TR_VTELEMUNIT_38               "s"
 
 #define TR_VTELEMSCREENTYPE_1          "Kein"
 #define TR_VTELEMSCREENTYPE_2          "Werte"
@@ -370,6 +378,8 @@
 #define TR_CYC_VSRCRAW_3               "CYC3"
 
 #define TR_SRC_BATT                    "Batt"
+#define TR_SRC_BAT_CURRENT             "BatI"
+#define TR_SRC_BAT_POWER               "BatP"
 #define TR_SRC_TIME                    "Zeit"
 #define TR_SRC_GPS                     "GPS"
 #define TR_SRC_LIGHT                   "Umgebungslicht"
@@ -570,11 +580,11 @@
 #define TR_BLOFFBRIGHTNESS             "Aus-Helligkeit"
 #define TR_KEYS_BACKLIGHT              "Tastenbeleucht."
 #define TR_BLCOLOR                     "Farbe"
-#define TR_ONE_LOG_PER_DAY             "One log per day"
-#define TR_KEY_LOCK_FMT                "Key lock (%s+%s hold)"
-#define TR_KEYS_LOCKED                 "Keys locked"
-#define TR_KEYS_LOCKED_FMT             "Keys locked (%s+%s)"
-#define TR_KEYS_UNLOCKED               "Keys unlocked"
+#define TR_ONE_LOG_PER_DAY             "1 Log pro Tag"
+#define TR_KEY_LOCK_FMT                TR_BW_COL("T.Sperre %s+%s", "Tastensperre (%s+%s halten)")
+#define TR_KEYS_LOCKED                 "Tasten gesperrt"
+#define TR_KEYS_LOCKED_FMT             "Tasten gesperrt (%s+%s)"
+#define TR_KEYS_UNLOCKED               "Tasten entsperrt"
 #define TR_SPLASHSCREEN                TR("Startbild Ein", "Startbild Anzeigedauer")
 #define TR_PLAY_HELLO                  "Startton abspielen"
 #define TR_PWR_ON_DELAY                TR("PWR EIN Verzög.", "Einschaltverzögerung")
@@ -707,11 +717,10 @@
 #define TR_MULTI_SERVOFREQ             TR("Servo Rate", "Servo Update Rate")
 #define TR_MULTI_MAX_THROW             TR("Max. Weg", "Aktiviere Max. Weg")
 #define TR_MULTI_RFCHAN                TR("RF Channel", "Wähle RF Kanal")
-#define TR_AFHDS3_RX_FREQ              TR("RX Freq.", "Empfänger-Freq.")
 #define TR_AFHDS3_ONE_TO_ONE_TELEMETRY TR("Unicast/Tel.", "Unicast/Telemetrie")
 #define TR_AFHDS3_ONE_TO_MANY          "Multicast"
 #define TR_AFHDS3_ACTUAL_POWER         TR("Ist-Leist.", "Aktuelle Leistung")
-#define TR_AFHDS3_POWER_SOURCE         TR("Versorg.", "Spannungsquelle")
+#define TR_IBUS2_SENSORS_MODE_ONLY     "Only in the iBUS2 mode can the sensors be set."
 #define TR_FLYSKY_TELEMETRY            TR("FlySky RSSI #", "Verwende FlySky RSSI (skalierungsfrei)")
 #define TR_GPS_COORDS_FORMAT           TR("GPS-Koord.", "GPS-Koordinaten-Format")
 #define TR_VARIO                       TR("Vario", "Variometer")
@@ -789,6 +798,8 @@
 #define TR_SPECTRUM_ANALYSER_INT       "Spektrum (INT)"
 #define TR_GHOST_MODULE_CONFIG         "Ghost Konfig."
 #define TR_GPS_MODEL_LOCATOR           "GPS Modell-Finder"
+#define TR_GPS_URI_STANDARD            "Standard"
+#define TR_GPS_URI_APPLE_MAPS          "Apple Maps"
 #define TR_REFRESH                     "Refresh"
 #define TR_SDCARD_FULL                 "SD-Karte voll"
 #define TR_SDCARD_FULL_EXT              TR_BW_COL(TR_SDCARD_FULL "\036Logs und " LCDW_128_LINEBREAK "Screenshots deaktiviert", TR_SDCARD_FULL "\nLogs und Screenshots deaktiviert")
@@ -976,6 +987,9 @@
 #define TR_GET_READY                   "Bereit machen..."
 #define TR_SAVED                       "Gespeichert:"
 #define TR_SAVE_AS                     "Speichern als"
+#define TR_AUTO_TRIM                   "Auto-Schnitt"
+#define TR_TRIM_START                  "Anfang kürzen"
+#define TR_TRIM_END                    "Ende kürzen"
 #define TR_OPEN_ERROR                  "Öffnungsfehler"
 #define TR_TURN_OFF_RECEIVER           "Empf. ausschalten"
 #define TR_STOPPING                    "Stoppe..."
@@ -984,6 +998,7 @@
 #define TR_SENSOR                      TR_BW_COL("SENSOR", "Sensor")
 #define TR_COUNTRY_CODE                "Landescode"
 #define TR_USBMODE                     "USB Modus"
+#define TR_USB_CHARGE                 "Laden wenn Sender an"
 #define TR_JACK_MODE                   "Klinken-Modus"
 #define TR_VOICE_LANGUAGE              "Sprachansagen"
 #define TR_TEXT_LANGUAGE               "Textsprache"

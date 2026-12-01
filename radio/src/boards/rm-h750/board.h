@@ -60,7 +60,7 @@ void getCPUUniqueID(char * s);
 #define FLASH_PAGESIZE 256
 void unlockFlash();
 void lockFlash();
-void flashWrite(uint32_t * address, const uint32_t * buffer);
+bool flashWrite(uint32_t * address, const uint32_t * buffer);
 uint32_t isFirmwareStart(const uint8_t * buffer);
 uint32_t isBootloaderStart(const uint8_t * buffer);
 
@@ -205,10 +205,16 @@ bool isBacklightEnabled();
 }
 #endif
 
+#if defined(AUDIO_RESET_PIN)
 int audioInit();
+#else
+void audioInit();
+#endif
 void audioConsumeCurrentBuffer();
 
-#if defined(PDM_CLOCK)
+#if defined(PDM_DFSDM_FILTER)
+#include "pdm_dfsdm_driver.h"
+#elif defined(PDM_CLOCK)
 #include "pdm_software_driver.h"
 #endif
 
@@ -239,6 +245,10 @@ struct TouchState getInternalTouchState();
 #if defined(USB_CHARGER)
 void usbChargerInit();
 bool usbChargerLed();
+#endif
+
+#if defined(USB_CHARGE_CONTROL)
+void usbChargerEnableCharge(bool enable);
 #endif
 
 #endif // _BOARD_H_

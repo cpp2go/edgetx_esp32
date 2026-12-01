@@ -107,7 +107,7 @@
 #define TR_SD_CARD                      "SD-KORT"
 #define TR_DEBUG                        "Debug"
 #define TR_MENU_RADIO_SWITCHES          TR("BRYTARE","TEST AV BRYTARE")
-#define TR_MENUCALIBRATION              "KALIBRERING"
+#define TR_MENUCALIBRATION              "KALIBRERA"
 #define TR_FUNCTION_SWITCHES            "Anpassningsbara brytare"
 // End Main menu
 
@@ -315,6 +315,14 @@
 #define TR_VTELEMUNIT_28                "us"
 #define TR_VTELEMUNIT_29                "km"
 #define TR_VTELEMUNIT_30                "dBm"
+#define TR_VTELEMUNIT_31                ""
+#define TR_VTELEMUNIT_32                ""
+#define TR_VTELEMUNIT_33                ""
+#define TR_VTELEMUNIT_34                ""
+#define TR_VTELEMUNIT_35                ""
+#define TR_VTELEMUNIT_36                "h"
+#define TR_VTELEMUNIT_37                "min"
+#define TR_VTELEMUNIT_38                "s"
 
 #define TR_VTELEMSCREENTYPE_1           "Inget"
 #define TR_VTELEMSCREENTYPE_2           "Siffror"
@@ -372,6 +380,8 @@
 #define TR_CYC_VSRCRAW_3                "CYK3"
 
 #define TR_SRC_BATT                     "Batt"
+#define TR_SRC_BAT_CURRENT              "BatI"
+#define TR_SRC_BAT_POWER                "BatP"
 #define TR_SRC_TIME                     "Tid"
 #define TR_SRC_GPS                      "GPS"
 #define	TR_SRC_LIGHT                    "Omgivande ljus"
@@ -436,9 +446,9 @@
 #define TR_FONT_SIZES_5                 "L"
 #define TR_FONT_SIZES_6                 "XL"
 #define TR_FONT_SIZES_7                 "XXL"
-#define TR_FONT_SIZES_8                "LXL"
+#define TR_FONT_SIZES_8                 "LXL"
 
-#define TR_ENTER                        "[MENY]"
+#define TR_ENTER                        "[ENTER]"
 #define TR_OK                           TR_BW_COL(TR("\010\010\010[OK]", "\010\010\010\010\010[OK]"), "Ok")
 #define TR_EXIT                         TR_BW_COL("EXIT", "RTN")
 
@@ -573,10 +583,10 @@
 #define TR_BLOFFBRIGHTNESS              "Ljusstyrka av"
 #define TR_KEYS_BACKLIGHT               "Tangentbelysning"
 #define TR_ONE_LOG_PER_DAY              "En logg per dag"
-#define TR_KEY_LOCK_FMT                 "Key lock (%s+%s hold)"
-#define TR_KEYS_LOCKED                  "Keys locked"
-#define TR_KEYS_LOCKED_FMT              "Keys locked (%s+%s)"
-#define TR_KEYS_UNLOCKED                "Keys unlocked"
+#define TR_KEY_LOCK_FMT                 "Knapplås (%s+%s håll)"
+#define TR_KEYS_LOCKED                  "Knappar låsta"
+#define TR_KEYS_LOCKED_FMT              "Knappar låsta (%s+%s)"
+#define TR_KEYS_UNLOCKED                "Knappar upplåsta"
 #define TR_SPLASHSCREEN                 "Startbild"
 #define TR_PLAY_HELLO                   "Startljud"
 #define TR_PWR_ON_DELAY                 "Fördröj start"
@@ -604,12 +614,12 @@
 #define TR_CAL                          "Kal."
 #define TR_CALIBRATION                  BUTTON("Kalibrering")
 #define TR_VTRIM                        "Trimm - +"
-#define TR_CALIB_DONE                   "Kalibrering färdig"
+#define TR_CALIB_DONE                   "Kalibrering klar"
 
 #define TR_MENUTOSTART                  TR_ENTER " FÖR ATT STARTA"
-#define TR_MENUWHENDONE                 TR_ENTER " AVSLUTAR"
-#define TR_AXISDIR                      "AXIS DIR"
-#define TR_MENUAXISDIR                  "[ENTER LONG] "  TR_AXISDIR
+#define TR_MENUWHENDONE                 TR_ENTER " NÄR KLAR"
+#define TR_AXISDIR                      "AXELRIKTN."
+#define TR_MENUAXISDIR                  "[ENTER HÅLL] "  TR_AXISDIR
 #define TR_SETMIDPOINT                  TR_BW_COL(TR_SFC_AIR("CENTRERA VRED", TR("CENTRERA AXLAR", "CENTRERA AXLAR/REGLAGE")), "CENTRERA AXLAR/REGLAGE")
 #define TR_MOVESTICKSPOTS               TR_BW_COL(TR_SFC_AIR("RÖR ST/GA/VRED/AXLAR", "RÖR AXLAR/VRED"), "RÖR AXLAR/VRED")
 #define TR_NODATA                       "DATA SAKNAS"
@@ -653,7 +663,7 @@
 #define TR_RADIO_DATA_RECOVERED         TR3("Anv. backupradiodata","Anv. backupradioinställningar","Radioinställningar återställda från backup")
 #define TR_RADIO_DATA_UNRECOVERABLE     TR3("Ogiltiga radioinställn.","Ogiltiga radioinställningar", "Kan inte läsa giltiga radioinställningar")
 #define TR_EEPROMFORMATTING             "Minnet formateras"
-#define TR_STORAGE_FORMAT               "SD-Lagring förbereds"
+#define TR_STORAGE_FORMAT               "SD-lagring förbereds"
 #define TR_EEPROMOVERFLOW               "Minnesfel"
 #define TR_RADIO_SETUP                  "INSTÄLLNINGAR"
 #define TR_MENUVERSION                  "VERSION"
@@ -791,6 +801,8 @@
 #define TR_SPECTRUM_ANALYSER_INT        "Spektrum (INT)"
 #define TR_GHOST_MODULE_CONFIG          "Konfig Ghostmodul"
 #define TR_GPS_MODEL_LOCATOR            "GPS modellokalisering"
+#define TR_GPS_URI_STANDARD            "Standard"
+#define TR_GPS_URI_APPLE_MAPS          "Apple Maps"
 #define TR_REFRESH                      "Uppdatera"
 #define TR_SDCARD_FULL                  "SD-kortet fullt"
 #define TR_SDCARD_FULL_EXT               TR_BW_COL(TR_SDCARD_FULL "\036Loggar och " LCDW_128_LINEBREAK "skärmklipp inaktiverade", TR_SDCARD_FULL "\nLoggar och skärmklipp inaktiverade")
@@ -982,6 +994,9 @@
 #define TR_GET_READY                    "Gör dig redo..."
 #define TR_SAVED                        "Sparad:"
 #define TR_SAVE_AS                      "Spara som"
+#define TR_AUTO_TRIM                    "Autotrim"
+#define TR_TRIM_START                   "Trimm start"
+#define TR_TRIM_END                     "Trimm slut"
 #define TR_OPEN_ERROR                   "Öppningsfel"
 #define TR_TURN_OFF_RECEIVER            "Stäng av mottagare"
 #define TR_STOPPING                     "Stoppar..."
@@ -990,6 +1005,7 @@
 #define TR_SENSOR                       "SENSOR"
 #define TR_COUNTRY_CODE                 "Landskod"
 #define TR_USBMODE                      "USB-läge"
+#define TR_USB_CHARGE                 "Ladda när radion är på"
 #define TR_JACK_MODE                    "Uttagsläge"
 #define TR_VOICE_LANGUAGE               "Röstspråk"
 #define TR_TEXT_LANGUAGE                "Textspråk"
@@ -1069,11 +1085,10 @@
 #define TR_UNIT                         "Enhet"
 #define TR_TELEMETRY_NEWSENSOR          "Lägg till..."
 #define TR_CHANNELRANGE                 TR("Kanalomr.", "Kanalområde")
-#define TR_AFHDS3_RX_FREQ               TR("Rx frekv.", "Rx frekvens")
-#define TR_AFHDS3_ONE_TO_ONE_TELEMETRY  TR("Unicast/Tel.", "Unicast/Telemetry")
+#define TR_AFHDS3_ONE_TO_ONE_TELEMETRY  TR("Unicast/Tel.", "Unicast/Telemetri")
 #define TR_AFHDS3_ONE_TO_MANY           "Multicast"
 #define TR_AFHDS3_ACTUAL_POWER          TR("Act. pow", "Actual power")
-#define TR_AFHDS3_POWER_SOURCE          "Strömkälla"
+#define TR_IBUS2_SENSORS_MODE_ONLY      "Sensorerna kan endast ställas in i iBUS2-läge."
 #define TR_ANTENNACONFIRM1              "EXT. ANTENN"
 
 #define TR_ANTENNA_MODES_1              "Intern"
@@ -1087,8 +1102,8 @@
 #define TR_USE_EXTERNAL_ANTENNA         TR("Anv ext. antenn", "Använd extern antenn")
 #define TR_ANTENNACONFIRM2              TR("Kontr. antenn", "Kontrollera att antennen är installerad!")
 #define TR_MODULE_PROTOCOL_FLEX_WARN_LINE1        "Kräver inte"
-#define TR_MODULE_PROTOCOL_FCC_WARN_LINE1         "Kräver FCC"
-#define TR_MODULE_PROTOCOL_EU_WARN_LINE1          "Kräver EU"
+#define TR_MODULE_PROTOCOL_FCC_WARN_LINE1         "Kräver FCC-"
+#define TR_MODULE_PROTOCOL_EU_WARN_LINE1          "Kräver EU-"
 #define TR_MODULE_PROTOCOL_WARN_LINE2             "certifierad firmware"
 #define TR_LOWALARM                     "Lågalarm"
 #define TR_CRITICALALARM                "Kritiskt alarm"

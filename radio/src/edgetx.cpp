@@ -345,7 +345,8 @@ void generalDefault()
 #if defined(DEFAULT_INTERNAL_MODULE)
     g_eeGeneral.internalModule = DEFAULT_INTERNAL_MODULE;
     if (g_eeGeneral.internalModule == MODULE_TYPE_CROSSFIRE)
-      g_eeGeneral.internalModuleBaudrate = min(1, (int)CROSSFIRE_MAX_INTERNAL_BAUDRATE);  // 921k if possible
+      g_eeGeneral.internalModuleBaudrate = CROSSFIRE_INDEX_TO_STORE(
+          min<int>(DEFAULT_INT_CROSSFIRE_BR_IDX, (int)CROSSFIRE_MAX_INTERNAL_BAUDRATE));
 #endif
 
   adcCalibDefaults();
@@ -443,6 +444,7 @@ void generalDefault()
   uint8_t defaultCalib[] = DEFAULT_6POS_CALIB;
   StepsCalibData* calib = (StepsCalibData*)&g_eeGeneral.calib[DEFAULT_6POS_IDX];
 
+  calib->count = XPOTS_MULTIPOS_COUNT - 1;
   for (int i = 0; i < 5; i++) {
     calib->steps[i] = defaultCalib[i];
   }
@@ -1025,6 +1027,16 @@ void checkTrims()
       int16_t tMax = g_model.extendedTrims ? TRIM_EXTENDED_MAX : TRIM_MAX;
       int16_t tMin = g_model.extendedTrims ? TRIM_EXTENDED_MIN : TRIM_MIN;
 
+      // With extended trims, also stop at the normal limit so that holding the
+      // trim does not run straight into the extended range. Releasing and
+      // pressing again continues. Only the normal trim beep is played here, as
+      // the min/max trim announcement is reserved for the extended limits.
+      if (g_model.extendedTrims &&
+          ((before < TRIM_MAX && after >= TRIM_MAX) ||
+           (before > TRIM_MIN && after <= TRIM_MIN))) {
+        killTrimEvents(event);
+      }
+
       // Play warning whe going past limits and remove any buffered trim moves
       if (before >= tMin && after <= tMin) {
         beepTrim = false;
@@ -1535,6 +1547,11 @@ void edgeTxInit()
   storageReadAll();
 #endif
 
+#if defined(GUI) && !defined(COLORLCD) && defined(STARTUP_ANIMATION)
+  // Re-apply in case the early radio settings read failed
+  lcdSetContrast();
+#endif
+
 #if defined(ESP_PLATFORM) && defined(COLORLCD)
   // Decompress common LZ4 font sizes before Lua/widgets run (CN build has no
   // setLanguageFont() at boot).
@@ -1584,7 +1601,6 @@ void edgeTxInit()
 #endif // defined(GUI)
 
 #if defined(COLORLCD)
-    LayoutFactory::deleteCustomScreens();
     LayoutFactory::loadCustomScreens();
 #endif
 
@@ -1803,14 +1819,17 @@ uint32_t pwrCheck()
   if (pwrDelayHoldActive() || inactivityShutdown) {
     if (!inactivityShutdown)
       inactivityTimerReset(ActivitySource::Keys);
-  #if defined(RADIO_V12)
+#if defined(PWR_BUTTON_DUAL_KEY1)
     if (!inactivityShutdown) {
-      // SYS+MDL are also used as power combo on V12. Prevent their menu BREAK
-      // events from being emitted while shutdown key sequence is in progress.
-      killEvents(KEY_SYS);
-      killEvents(KEY_MODEL);
+      // These keys also form the power combo on dual-button boards.
+      // Prevent their menu BREAK events from being emitted while the
+      // shutdown key sequence is in progress.
+      killEvents(PWR_BUTTON_DUAL_KEY1);
+#if defined(PWR_BUTTON_DUAL_KEY2)
+      killEvents(PWR_BUTTON_DUAL_KEY2);
+#endif
     }
-  #endif
+#endif
     if (TELEMETRY_STREAMING()) {
       message = STR_MODEL_STILL_POWERED;
     }
@@ -2084,6 +2103,20 @@ void getMixSrcRange(const int source, int16_t & valMin, int16_t & valMax, LcdFla
     if (flags)
       *flags |= PREC1;
   }
+#if defined(MODULE_BATTERY_SENSOR)
+  else if (asrc == MIXSRC_TX_BAT_CURRENT) {
+    valMax = 330;
+    valMin = -valMax;
+    if (flags)
+      *flags |= PREC1;
+  }
+  else if (asrc == MIXSRC_TX_BAT_POWER) {
+    valMax = 30000;
+    valMin = -valMax;
+    if (flags)
+      *flags |= PREC2;
+  }
+#endif
 #if defined(LUMINOSITY_SENSOR)
   else if (asrc == MIXSRC_LIGHT) {
     valMax = 100;
