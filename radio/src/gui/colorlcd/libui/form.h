@@ -27,6 +27,9 @@ class FlexGridLayout
  public:
   FlexGridLayout(const lv_coord_t col_dsc[], PaddingSize padding = PAD_SMALL);
 
+  FlexGridLayout(const lv_coord_t col_dsc[], const lv_coord_t row_dsc[],
+                 PaddingSize padding = PAD_SMALL);
+
   FlexGridLayout(const FlexGridLayout& g);
 
   void apply(Window* w);
@@ -44,6 +47,7 @@ class FlexGridLayout
 
  protected:
   const lv_coord_t* col_dsc = nullptr;
+  const lv_coord_t* row_dsc = nullptr;
   PaddingSize padding = PAD_ZERO;
 
   uint8_t col_pos = 0;

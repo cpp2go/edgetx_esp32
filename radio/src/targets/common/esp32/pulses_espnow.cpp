@@ -29,7 +29,8 @@
 #include "esp_task.h"
 #include "esp_timer.h"
 #include "rom/ets_sys.h"
-#include "rom/crc.h"
+#include "esp_rom_crc.h"
+#define crc16_le esp_rom_crc16_le
 #include "esprc.h"
 #include "esprc_packet.h"
 
@@ -42,7 +43,7 @@
 #define ESPNOW_TELEM_ACK_ID  0x04   /* packets acked (UNIT_RAW)    */
 
 static const char *TAG = "tx.cpp";
-static xQueueHandle evtQueue;
+static QueueHandle_t evtQueue;
 static esp_now_peer_info_t rxPeer;
 static DRAM_ATTR int16_t locChannelOutputs[MAX_OUTPUT_CHANNELS] = {0};
 static QueueHandle_t xPulsesQueue;
@@ -165,9 +166,9 @@ inline void process_bind(Event_t &evt) {
 static void tx_task(void *pvParameter)
 {
     Event_t evt;
-    //vTaskDelay(5000 / portTICK_RATE_MS);
+    //vTaskDelay(5000 / portTICK_PERIOD_MS);
     while (pulsesON) {
-        if(xQueueReceive(evtQueue, &evt, TX_PERIOD_MS/portTICK_RATE_MS) == pdTRUE) {
+        if(xQueueReceive(evtQueue, &evt, TX_PERIOD_MS/portTICK_PERIOD_MS) == pdTRUE) {
             switch (evt.id) {
             case TX:
                 ESP_LOGD(TAG, "TX: evt.status: %d", evt.status);

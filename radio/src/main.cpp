@@ -167,7 +167,7 @@ class UsbSDConnected : public Window
 static UsbSDConnected* usbConnectedWindow = nullptr;
 #endif
 
-#if defined(STM32) && !defined(SIMU)
+#if (defined(STM32) || defined(ESP_PLATFORM)) && !defined(SIMU)
 // Model USB mode takes priority, falling back to the radio setting
 static uint8_t getModelUsbMode()
 {
@@ -258,7 +258,7 @@ void handleUsbConnection()
         if (isMsc) {
 #if defined(COLORLCD)
           if (usbConnectedWindow) {
-            usbConnectedWindow->deleteLater();
+            usbConnectedWindow->closeWindow();
             usbConnectedWindow = nullptr;
           }
 #endif

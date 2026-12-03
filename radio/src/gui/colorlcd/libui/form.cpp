@@ -26,12 +26,18 @@ const lv_coord_t default_row_dsc[] = {LV_GRID_CONTENT, LV_GRID_CONTENT,
 
 FlexGridLayout::FlexGridLayout(const lv_coord_t col_dsc[],
                 PaddingSize padding) :
-    col_dsc(col_dsc), padding(padding)
+    col_dsc(col_dsc), row_dsc(default_row_dsc), padding(padding)
+{
+}
+
+FlexGridLayout::FlexGridLayout(const lv_coord_t col_dsc[],
+                const lv_coord_t* row_dsc, PaddingSize padding) :
+    col_dsc(col_dsc), row_dsc(row_dsc), padding(padding)
 {
 }
 
 FlexGridLayout::FlexGridLayout(const FlexGridLayout& g) :
-    col_dsc(g.col_dsc), padding(g.padding)
+    col_dsc(g.col_dsc), row_dsc(g.row_dsc), padding(g.padding)
 {
 }
 
@@ -42,7 +48,7 @@ void FlexGridLayout::apply(Window* w)
   // layout
   lv_obj_set_layout(w->getLvObj(), LV_LAYOUT_GRID);
   if (col_dsc) {
-    lv_obj_set_grid_dsc_array(w->getLvObj(), col_dsc, default_row_dsc);
+    lv_obj_set_grid_dsc_array(w->getLvObj(), col_dsc, row_dsc);
   }
 }
 

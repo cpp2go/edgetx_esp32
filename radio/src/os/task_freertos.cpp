@@ -51,6 +51,7 @@ unsigned task_get_stack_size(task_handle_t* h)
 
 int task_get_cpu_load()
 {
+#if defined(configGENERATE_RUN_TIME_STATS) && (configGENERATE_RUN_TIME_STATS == 1) && defined(portGET_RUN_TIME_COUNTER_VALUE)
   static uint32_t last_time = 0;
   static uint32_t last_idle = 0;
   static int load = -1;
@@ -64,6 +65,9 @@ int task_get_cpu_load()
     last_idle += idle;
   }
   return load;
+#else
+  return -1;
+#endif
 }
 
 bool scheduler_is_running()
