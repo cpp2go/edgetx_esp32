@@ -26,6 +26,9 @@
 
 #include "edgetx.h"
 #include "switches.h"
+#if defined(VOICE_CONTROL_SENSOR)
+#include "drivers/CI1302_voice_integration.h"
+#endif
 #include "mixes.h"
 #include "os/sleep.h"
 
@@ -121,7 +124,7 @@ bool isTelemetryFieldAvailable(int index)
 uint8_t getTelemetrySensorsCount()
 {
   uint8_t count = 0;
-  for (auto telemetrySensor : g_model.telemetrySensors) {
+  for (const auto& telemetrySensor : g_model.telemetrySensors) {
     if (telemetrySensor.isAvailable()) {
       ++count;
     }
@@ -206,12 +209,28 @@ static bool isSourceTrimAvailable(int source) {
 }
 
 static bool isSourceSwitchAvailable(int source) {
+#if defined(VOICE_CONTROL_SENSOR)
+  // VGR/VFL have their own dedicated sources
+  if (CI1302_voiceSwitchIsIndex(source)) return false;
+#endif
   return SWITCH_EXISTS(source);
 }
+
+#if defined(VOICE_CONTROL_SENSOR)
+static bool isSourceVoiceAvailable(int source) {
+  return CI1302_voiceIntegrationSourceAvailable(MIXSRC_VGR + source);
+}
+#endif
 
 #if defined(FUNCTION_SWITCHES)
 static bool isSourceFuncSwitchAvailable(int source) {
   return getSwitchCountInFSGroup(source + 1) > 0;
+}
+#endif
+
+#if defined(IMU)
+static bool isSourceGForceAvailable(int) {
+  return imuHasGForce();
 }
 #endif
 
@@ -261,6 +280,7 @@ static struct sourceAvailableCheck sourceChecks[] = {
   { MIXSRC_FIRST_POT, MIXSRC_LAST_POT, SRC_POT, isSourcePotAvailable },
 #if defined(IMU)
   { MIXSRC_TILT_X, MIXSRC_TILT_Y, SRC_TILT, sourceIsAvailable },
+  { MIXSRC_G_FORCE, MIXSRC_G_FORCE, SRC_TILT, isSourceGForceAvailable },
 #endif
 #if defined(LUMINOSITY_SENSOR)
   { MIXSRC_LIGHT, MIXSRC_LIGHT, SRC_LIGHT, sourceIsAvailable },
@@ -281,6 +301,9 @@ static struct sourceAvailableCheck sourceChecks[] = {
   { MIXSRC_FIRST_CH, MIXSRC_LAST_CH, SRC_CHANNEL_ALL, sourceIsAvailable },
   { MIXSRC_FIRST_GVAR, MIXSRC_LAST_GVAR, SRC_GVAR, isSourceGvarAvailable },
   { MIXSRC_TX_VOLTAGE, MIXSRC_TX_GPS, SRC_TX, sourceIsAvailable },
+#if defined(VOICE_CONTROL_SENSOR)
+  { MIXSRC_VGR, MIXSRC_LAST_VOICE, SRC_VOICE, isSourceVoiceAvailable },
+#endif
   { MIXSRC_FIRST_TIMER, MIXSRC_LAST_TIMER, SRC_TIMER, isSourceTimerAvailable },
   { MIXSRC_FIRST_TELEM, MIXSRC_LAST_TELEM, SRC_TELEM, isSourceTelemAvailable },
   { MIXSRC_NONE, MIXSRC_NONE, SRC_NONE, sourceIsAvailable },
@@ -307,7 +330,11 @@ bool checkSourceAvailable(int source, uint32_t sourceTypes)
 bool isSourceAvailable(int source)
 {
   return checkSourceAvailable(source,
-            SRC_COMMON | SRC_INPUT | SRC_LUA | SRC_HELI | SRC_CHANNEL | SRC_TX | SRC_TIMER | SRC_TELEM | SRC_NONE
+            SRC_COMMON | SRC_INPUT | SRC_LUA | SRC_HELI | SRC_CHANNEL | SRC_TX | SRC_TIMER | SRC_TELEM
+#if defined(VOICE_CONTROL_SENSOR)
+            | SRC_VOICE
+#endif
+            | SRC_NONE
             );
 }
 
@@ -340,6 +367,13 @@ bool isSwitchAvailable(int swtch, SwitchContext context)
     if (swinfo.quot >= switchGetMaxAllSwitches()) {
       return false;
     }
+
+#if defined(VOICE_CONTROL_SENSOR)
+    bool voiceAvailable;
+    if (CI1302_voiceIntegrationIsSwitchAvailable(swtch, (int)context, &voiceAvailable)) {
+      return voiceAvailable;
+    }
+#endif
 
     if (!SWITCH_EXISTS(swinfo.quot)) {
       return false;
@@ -417,6 +451,13 @@ static bool isSwitchSwitchAvailable(int swtch, bool invert) {
     if (swinfo.quot >= switchGetMaxAllSwitches()) {
       return false;
     }
+
+#if defined(VOICE_CONTROL_SENSOR)
+    bool voiceAvailable;
+    if (CI1302_voiceIntegrationIsSwitchSwitchAvailable(swtch, &voiceAvailable)) {
+      return voiceAvailable;
+    }
+#endif
 
     if (!SWITCH_EXISTS(swinfo.quot)) {
       return false;
@@ -795,7 +836,7 @@ void checkExternalAntenna()
 #if defined(INTMODULE_ANTSEL_GPIO) && !defined(SIMU)
     INTMODULE_ANTSEL_EXT();
     LED_ERROR_BEGIN();
-    RAISE_ALERT(STR_ANTENNACONFIRM1, STR_ANTENNACONFIRM2, STR_PRESS_ANY_KEY_TO_SKIP, AU_WARNING1);
+    RAISE_ALERT(STR_ANTENNACONFIRM1, STR_ANTENNACONFIRM2, STR_OK, AU_WARNING1);
 #endif
   } else if (g_eeGeneral.antennaMode == ANTENNA_MODE_PER_MODEL &&
              modelAntennaMode == ANTENNA_MODE_EXTERNAL) {
@@ -1050,12 +1091,11 @@ bool isExternalModuleAvailable(int moduleType)
     return false;
 #endif
 
-#if !defined(HARDWARE_EXTERNAL_MODULE_SIZE_STD)
+#if !defined(HARDWARE_EXTERNAL_MODULE_SIZE_STD)  // Ignore Standard Size modules
   if (moduleType == MODULE_TYPE_R9M_PXX1 ||
       moduleType == MODULE_TYPE_R9M_PXX2 ||
       moduleType == MODULE_TYPE_XJT_PXX1 ||
-      moduleType == MODULE_TYPE_DSM2 ||
-      moduleType == MODULE_TYPE_LEMON_DSMP )
+      moduleType == MODULE_TYPE_DSM2)
     return false;
 #endif
 
@@ -1092,6 +1132,10 @@ bool isExternalModuleAvailable(int moduleType)
      return false;
 #endif
 
+#if !defined(DSMP)
+  if (moduleType == MODULE_TYPE_LEMON_DSMP) return false;
+#endif
+
 #if !defined(SBUS)
   if (moduleType == MODULE_TYPE_SBUS)
     return false;
@@ -1120,15 +1164,10 @@ bool isExternalModuleAvailable(int moduleType)
     return false;
 #endif
 
-#if !defined(AFHDS2)
+  // AFHDS2A is the NV14 internal RF chip protocol: no external module
+  // speaks it and the driver only supports the internal module
   if (moduleType == MODULE_TYPE_FLYSKY_AFHDS2A)
     return false;
-#endif
-  
-#if !defined(AFHDS3)
-  if (moduleType == MODULE_TYPE_FLYSKY_AFHDS3)
-    return false;
-#endif
 
 #if !defined(ESPNOW)
   if (moduleType == MODULE_TYPE_ESPNOW)
@@ -1448,25 +1487,25 @@ void setPotType(int index, int value)
 
 uint8_t MODULE_BIND_ROWS(int moduleIdx)
 {
-  if (isModuleELRS(moduleIdx) && CRSF_ELRS_MIN_VER(moduleIdx, 3, 4)) 
-    return 1;
+  if (isModuleELRS(moduleIdx) && CRSF_ELRS_MIN_VER(moduleIdx, 3, 4)) return 1;
 
-  if (isModuleCrossfire(moduleIdx))
-    return 0;
+  if (isModuleCrossfire(moduleIdx)) return 0;
 
   if (isModuleMultimodule(moduleIdx)) {
     if (IS_RX_MULTI(moduleIdx))
       return 1;
     else
       return 2;
-  }
-  else if (isModuleXJTD8(moduleIdx) || isModuleSBUS(moduleIdx) || isModuleAFHDS3(moduleIdx) || isModuleDSMP(moduleIdx)) {
+  } else if (isModuleAFHDS3(moduleIdx)) {
+    // Bind only: no receiver number, no range check
+    return 0;
+  } else if (isModuleXJTD8(moduleIdx) || isModuleSBUS(moduleIdx)) {
     return 1;
-  }
-  else if (isModulePPM(moduleIdx) || isModulePXX1(moduleIdx) || isModulePXX2(moduleIdx) || isModuleDSM2(moduleIdx)) {
+  } else if (isModulePPM(moduleIdx) || isModulePXX1(moduleIdx) ||
+             isModulePXX2(moduleIdx) || isModuleDSM2(moduleIdx) ||
+             isModuleDSMP(moduleIdx)) {
     return 2;
-  }
-  else {
+  } else {
     return HIDDEN_ROW;
   }
 }
@@ -1480,15 +1519,15 @@ uint8_t MODULE_CHANNELS_ROWS(int moduleIdx)
   else if (isModuleMultimodule(moduleIdx)) {
     if (IS_RX_MULTI(moduleIdx))
       return HIDDEN_ROW;
-    else if (g_model.moduleData[moduleIdx].multi.rfProtocol == MODULE_SUBTYPE_MULTI_DSM2)
+    else if (g_model.moduleData[moduleIdx].multi.rfProtocol ==
+             MODULE_SUBTYPE_MULTI_DSM2)
       return 1;
     else
       return 0;
   }
 #endif
   else if (isModuleDSM2(moduleIdx) || isModuleCrossfire(moduleIdx) ||
-             isModuleGhost(moduleIdx) || isModuleSBUS(moduleIdx) ||
-             isModuleDSMP(moduleIdx)) {
+           isModuleGhost(moduleIdx) || isModuleSBUS(moduleIdx)) {
     // fixed number of channels
     return 0;
   } else {

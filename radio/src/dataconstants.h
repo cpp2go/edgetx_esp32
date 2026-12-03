@@ -37,7 +37,7 @@
   #define LUA_EXPORT_EXTRA(...)
 #endif
 
-#define LABELS_LENGTH 100 // Maximum length of the label string
+#define LABELS_LENGTH 99  // Maximum length of the label string
 #define LABEL_LENGTH 16
 
 #if defined(COLORLCD)
@@ -106,6 +106,7 @@
   #warning "Unknown board!"
 #endif
 
+#define MAX_USER_DATA                  50
 #define MAX_TIMERS                     3
 #define NUM_CAL_PPM                    4
 
@@ -303,7 +304,8 @@ enum TelemetryProtocol
 #if defined(ESPNOW)
   PROTOCOL_TELEMETRY_ESPNOW,
 #endif
-  PROTOCOL_TELEMETRY_LAST=PROTOCOL_TELEMETRY_DSMP,
+  PROTOCOL_TELEMETRY_FUTABA,
+  PROTOCOL_TELEMETRY_LAST=PROTOCOL_TELEMETRY_FUTABA,
   PROTOCOL_TELEMETRY_LUA
 };
 
@@ -524,6 +526,7 @@ enum MixSources {
 #if defined(IMU)
   MIXSRC_TILT_X,
   MIXSRC_TILT_Y,
+  MIXSRC_G_FORCE,
 #endif
 
 #if defined(PCBHORUS)
@@ -542,6 +545,13 @@ enum MixSources {
 
 #if defined(LUMINOSITY_SENSOR)
   MIXSRC_LIGHT,
+#endif
+
+// Must stay below MIXSRC_LAST or the mixer's source picker can't offer them
+#if defined(VOICE_CONTROL_SENSOR)
+  MIXSRC_VGR,
+  MIXSRC_VFL,
+  MIXSRC_LAST_VOICE SKIP = MIXSRC_VFL,
 #endif
 
   MIXSRC_FIRST_HELI SKIP,
@@ -570,6 +580,10 @@ enum MixSources {
   MIXSRC_LAST_GVAR SKIP = MIXSRC_FIRST_GVAR + MAX_GVARS - 1,
 
   MIXSRC_TX_VOLTAGE,
+#if defined(MODULE_BATTERY_SENSOR)
+  MIXSRC_TX_BAT_CURRENT,
+  MIXSRC_TX_BAT_POWER,
+#endif
   MIXSRC_TX_TIME,
   MIXSRC_TX_GPS,
 
@@ -615,6 +629,9 @@ enum SrcTypes {
   SRC_TIMER = 1 << 17,
   SRC_TELEM = 1 << 18,
   SRC_LIGHT = 1 << 19,
+#if defined(VOICE_CONTROL_SENSOR)
+  SRC_VOICE = 1 << 20,
+#endif
   SRC_NONE = 1 << 30,
   SRC_INVERT = 1 << 31,
 };
@@ -711,9 +728,34 @@ enum ModelOverridableEnable {
   OVERRIDE_ON
 };
 
+// Model USB mode: GLOBAL uses the radio setting, others are USB mode + 1
+enum ModelUsbMode {
+  USBMODE_GLOBAL,
+  USBMODE_ASK,
+  USBMODE_JOYSTICK,
+  USBMODE_STORAGE,
+  USBMODE_SERIAL
+};
+
 #define SELECTED_THEME_NAME_LEN 26
 
 // PPM Units
+// 0 keeps the built-in colour for the phase, so settings written before this
+// existed behave as they always did
+enum StatusLedColor {
+  STATUS_LED_COLOR_DEFAULT,
+  STATUS_LED_COLOR_RED,
+  STATUS_LED_COLOR_GREEN,
+  STATUS_LED_COLOR_BLUE,
+};
+
+enum StatusLedPhase {
+  STATUS_LED_PHASE_BOOT,
+  STATUS_LED_PHASE_ERROR,
+  STATUS_LED_PHASE_READY,
+  STATUS_LED_PHASE_EMIT,
+};
+
 enum PPMUnit {
     PPM_PERCENT_PREC0,
     PPM_PERCENT_PREC1,

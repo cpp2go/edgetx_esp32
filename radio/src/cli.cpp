@@ -27,6 +27,7 @@
 #include <FreeRTOS/include/stream_buffer.h>
 #endif
 
+#include "hal/abnormal_reboot.h"
 #include "hal/adc_driver.h"
 #include "hal/audio_driver.h"
 #include "hal/fatfs_diskio.h"
@@ -64,7 +65,13 @@
 #define CLI_COMMAND_MAX_LEN            256
 
 // CLI receive buffer size
+#if defined(CLI_FILE_ACCESS)
+// Holds one fput block (CLI_FPUT_MAX) while the SD card is busy
+#define CLI_FPUT_MAX 4096
+#define CLI_RX_BUFFER_SIZE (CLI_FPUT_MAX + 64)
+#else
 #define CLI_RX_BUFFER_SIZE 256
+#endif
 
 #define CLI_PRINT_BUFFER_SIZE 128
 
@@ -149,6 +156,43 @@ void cliSetSerialDriver(void* ctx, const etx_serial_driver_t* drv)
   }
 }
 
+#if defined(USB_SERIAL)
+void usbSerialPutc(void*, uint8_t);
+
+// The USB TX ring drops bytes when full, and the CLI is the one writer
+// allowed to wait for room. If the host stops reading (port closed), give
+// up after a while and drop until it reads again, instead of stalling on
+// every byte.
+#define CLI_USB_TX_TIMEOUT_MS 200
+
+static void cliUsbWaitTx()
+{
+  static bool stalled = false;
+
+  if (usbSerialFreeSpace() > 0) {
+    stalled = false;
+    return;
+  }
+  if (stalled) return;
+
+  for (int i = 0; i < CLI_USB_TX_TIMEOUT_MS; i++) {
+    sleep_ms(1);
+    if (usbSerialFreeSpace() > 0) return;
+  }
+  stalled = true;
+}
+#endif
+
+static void cliPutc(uint8_t c)
+{
+  auto send = cliSendCb;
+  if (!send) return;
+#if defined(USB_SERIAL)
+  if (send == usbSerialPutc) cliUsbWaitTx();
+#endif
+  send(cliSendCtx, c);
+}
+
 static void cliSerialPrintf(const char * format, ...)
 {
   va_list arglist;
@@ -162,19 +206,13 @@ static void cliSerialPrintf(const char * format, ...)
   tmp[CLI_PRINT_BUFFER_SIZE-1] = '\0';
   va_end(arglist);
 
-  const char *t = tmp;
-  while (*t && cliSendCb) {
-    cliSendCb(cliSendCtx, *t++);
-  }
+  for (const char* t = tmp; *t; t++) cliPutc(*t);
 }
 
 #define cliSerialPrint(...) \
   do { cliSerialPrintf(__VA_ARGS__); cliSerialCrlf(); } while(0)
 
-static void cliSerialPutc(uint8_t c)
-{
-  if (cliSendCb) cliSendCb(cliSendCtx, c);
-}
+static void cliSerialPutc(uint8_t c) { cliPutc(c); }
 
 static void cliSerialCrlf()
 {
@@ -222,24 +260,30 @@ void cliPrompt()
   cliSerialPutc(' ');
 }
 
+// argv[] slots past the last argument are null: read them as ""
+static const char * cliArg(const char ** argv, int index)
+{
+  return argv[index] ? argv[index] : "";
+}
+
 int toLongLongInt(const char ** argv, int index, long long int * val)
 {
-  if (*argv[index] == '\0') {
+  const char * s = cliArg(argv, index);
+  if (*s == '\0') {
     return 0;
   }
   else {
     int base = 10;
-    const char * s = argv[index];
     if (strlen(s) > 2 && s[0] == '0' && s[1] == 'x') {
       base = 16;
-      s = &argv[index][2];
+      s += 2;
     }
     char * endptr = nullptr;
     *val = strtoll(s, &endptr, base);
     if (*endptr == '\0')
       return 1;
     else {
-      cliSerialPrint("%s: Invalid argument \"%s\"", argv[0], argv[index]);
+      cliSerialPrint("%s: Invalid argument \"%s\"", argv[0], cliArg(argv, index));
       return -1;
     }
   }
@@ -251,6 +295,40 @@ int toInt(const char ** argv, int index, int * val)
   int result = toLongLongInt(argv, index, &lval);
   *val = (int)lval;
   return result;
+}
+
+// "30" -> 30 s, "30.52" -> 30 s 520 ms
+static int toSeconds(const char ** argv, int index, int * sec, int * ms)
+{
+  const char * s = argv[index];
+  if (s == nullptr || *s == '\0') return 0;
+
+  char * endptr = nullptr;
+  long v = strtol(s, &endptr, 10);
+  if (endptr == s || v < 0 || v > 59) {
+    cliSerialPrint("%s: Invalid argument \"%s\"", argv[0], s);
+    return -1;
+  }
+  *sec = (int)v;
+  *ms = 0;
+  if (*endptr == '\0') return 1;
+  if (*endptr != '.') {
+    cliSerialPrint("%s: Invalid argument \"%s\"", argv[0], s);
+    return -1;
+  }
+
+  int scale = 100;
+  for (const char * p = endptr + 1; *p; p++) {
+    if (*p < '0' || *p > '9') {
+      cliSerialPrint("%s: Invalid argument \"%s\"", argv[0], s);
+      return -1;
+    }
+    if (scale) {
+      *ms += (*p - '0') * scale;
+      scale /= 10;
+    }
+  }
+  return 2;
 }
 
 int cliBeep(const char ** argv)
@@ -265,7 +343,7 @@ int cliBeep(const char ** argv)
 
 int cliPlay(const char ** argv)
 {
-  audioQueue.playFile(argv[1], PLAY_NOW);
+  audioQueue.playFile(cliArg(argv, 1), PLAY_NOW);
   return 0;
 }
 
@@ -281,9 +359,9 @@ int cliRecord(const char ** argv)
   }
 
   int seconds = 5;
-  if (argv[2] && argv[2][0]) {
+  if (cliArg(argv, 2)[0]) {
     if (toInt(argv, 2, &seconds) == 0 || seconds <= 0 || seconds > 600) {
-      cliSerialPrint("%s: Invalid duration \"%s\"", argv[0], argv[2]);
+      cliSerialPrint("%s: Invalid duration \"%s\"", argv[0], cliArg(argv, 2));
       return 0;
     }
   }
@@ -337,7 +415,7 @@ int cliLs(const char ** argv)
   FILINFO fno;
   DIR dir;
 
-  FRESULT res = f_opendir(&dir, argv[1]);        /* Open the directory */
+  FRESULT res = f_opendir(&dir, cliArg(argv, 1));        /* Open the directory */
   if (res == FR_OK) {
     for (;;) {
       res = f_readdir(&dir, &fno);                   /* Read a directory item */
@@ -347,10 +425,169 @@ int cliLs(const char ** argv)
     f_closedir(&dir);
   }
   else {
-    cliSerialPrint("%s: Invalid directory \"%s\"", argv[0], argv[1]);
+    cliSerialPrint("%s: Invalid directory \"%s\"", argv[0], cliArg(argv, 1));
   }
   return 0;
 }
+
+#if defined(CLI_FILE_ACCESS)
+
+static bool cliUInt(const char ** argv, int index, uint32_t * val)
+{
+  const char * s = cliArg(argv, index);
+  char * end = nullptr;
+  *val = strtoul(s, &end, 0);
+  if (end == s || *end != '\0') {
+    cliSerialPrint("%s: Invalid argument \"%s\"", argv[0], s);
+    return false;
+  }
+  return true;
+}
+
+// lsl <dir>: "<d|f> <size> <name>" per entry
+int cliLsl(const char ** argv)
+{
+  FILINFO fno;
+  DIR dir;
+  FRESULT res = f_opendir(&dir, cliArg(argv, 1));
+  if (res != FR_OK) {
+    cliSerialPrint("%s: Invalid directory \"%s\"", argv[0], cliArg(argv, 1));
+    return 0;
+  }
+  for (;;) {
+    res = f_readdir(&dir, &fno);
+    if (res != FR_OK || fno.fname[0] == 0) break;
+    cliSerialPrint("%c %lu %s", (fno.fattrib & AM_DIR) ? 'd' : 'f',
+                   (unsigned long)fno.fsize, fno.fname);
+  }
+  f_closedir(&dir);
+  return 0;
+}
+
+// fread <path> <offset> <len>: one line of hex, len <= CLI_FPUT_MAX
+int cliFRead(const char ** argv)
+{
+  uint32_t offset, len;
+  if (!cliUInt(argv, 2, &offset) || !cliUInt(argv, 3, &len)) return 0;
+  if (len > CLI_FPUT_MAX) {
+    cliSerialPrint("%s: len > %d", argv[0], CLI_FPUT_MAX);
+    return 0;
+  }
+  FIL file;
+  if (f_open(&file, cliArg(argv, 1), FA_OPEN_EXISTING | FA_READ) != FR_OK) {
+    cliSerialPrint("%s: File not found \"%s\"", argv[0], cliArg(argv, 1));
+    return 0;
+  }
+  uint8_t buf[256];
+  static const char hex[] = "0123456789abcdef";
+  bool ok = f_lseek(&file, offset) == FR_OK;
+  cliSerialPrintf("OK ");
+  while (ok && len) {
+    UINT n = 0;
+    if (f_read(&file, buf, len < sizeof(buf) ? len : sizeof(buf), &n) != FR_OK || n == 0) break;
+    for (UINT i = 0; i < n; i++) {
+      cliSerialPutc(hex[buf[i] >> 4]);
+      cliSerialPutc(hex[buf[i] & 15]);
+    }
+    len -= n;
+  }
+  f_close(&file);
+  cliSerialCrlf();
+  return 0;
+}
+
+// fwrite <path> <offset> [<hex>]: offset 0 truncates the file first
+int cliFWrite(const char ** argv)
+{
+  uint32_t offset;
+  if (!cliUInt(argv, 2, &offset)) return 0;
+  const char * h = cliArg(argv, 3);
+  size_t hl = strlen(h);
+  if (hl & 1) {
+    cliSerialPrint("%s: odd hex length", argv[0]);
+    return 0;
+  }
+  uint8_t buf[CLI_COMMAND_MAX_LEN / 2];
+  size_t n = hl / 2;
+  if (n > sizeof(buf)) n = sizeof(buf);
+  for (size_t i = 0; i < n; i++) {
+    unsigned v;
+    char pair[3] = { h[2 * i], h[2 * i + 1], 0 };
+    char * end = nullptr;
+    v = strtoul(pair, &end, 16);
+    if (*end != '\0') {
+      cliSerialPrint("%s: bad hex", argv[0]);
+      return 0;
+    }
+    buf[i] = v;
+  }
+  FIL file;
+  BYTE mode = FA_WRITE | (offset == 0 ? FA_CREATE_ALWAYS : FA_OPEN_EXISTING);
+  FRESULT res = f_open(&file, cliArg(argv, 1), mode);
+  if (res == FR_OK) res = f_lseek(&file, offset);
+  UINT written = 0;
+  if (res == FR_OK && n) res = f_write(&file, buf, n, &written);
+  if (res == FR_OK) res = f_close(&file); else f_close(&file);
+  if (res != FR_OK || written != n)
+    cliSerialPrint("ERR %d", (int)res);
+  else
+    cliSerialPrint("OK %u", (unsigned)written);
+  return 0;
+}
+
+// fput <path> <offset> <len>: <len> raw bytes follow the command line; offset 0 truncates
+int cliFPut(const char ** argv)
+{
+  uint32_t offset, len;
+  if (!cliUInt(argv, 2, &offset) || !cliUInt(argv, 3, &len)) return 0;
+  if (len > CLI_FPUT_MAX) {
+    cliSerialPrint("ERR len > %d", CLI_FPUT_MAX);
+    return 0;
+  }
+  FIL file;
+  BYTE mode = FA_WRITE | (offset == 0 ? FA_CREATE_ALWAYS : FA_OPEN_EXISTING);
+  FRESULT res = f_open(&file, cliArg(argv, 1), mode);
+  bool open = res == FR_OK;
+  if (open) res = f_lseek(&file, offset);
+  uint32_t got = 0;
+  uint8_t buf[256];
+  // Always consume the whole block so a failed write does not leave data in the line parser
+  while (got < len) {
+    size_t n = xStreamBufferReceive(cliRxBuffer, buf, len - got < sizeof(buf) ? len - got : sizeof(buf),
+                                    1000 / portTICK_PERIOD_MS);
+    if (!n) break;
+    if (res == FR_OK) {
+      UINT w = 0;
+      res = f_write(&file, buf, n, &w);
+      if (res == FR_OK && w != n) res = FR_DENIED;
+    }
+    got += n;
+  }
+  if (open) {
+    FRESULT cr = f_close(&file);
+    if (res == FR_OK) res = cr;
+  }
+  if (res != FR_OK || got != len)
+    cliSerialPrint("ERR %d got %u of %u", (int)res, (unsigned)got, (unsigned)len);
+  else
+    cliSerialPrint("OK %u", (unsigned)got);
+  return 0;
+}
+
+int cliRm(const char ** argv)
+{
+  FRESULT res = f_unlink(cliArg(argv, 1));
+  if (res == FR_OK) cliSerialPrint("OK"); else cliSerialPrint("ERR %d", (int)res);
+  return 0;
+}
+
+int cliMkdir(const char ** argv)
+{
+  FRESULT res = f_mkdir(cliArg(argv, 1));
+  if (res == FR_OK) cliSerialPrint("OK"); else cliSerialPrint("ERR %d", (int)res);
+  return 0;
+}
+#endif // CLI_FILE_ACCESS
 
 int cliRead(const char ** argv)
 {
@@ -358,7 +595,7 @@ int cliRead(const char ** argv)
   uint32_t bytesRead = 0;
   int bufferSize;
   if (toInt(argv, 2, &bufferSize) == 0 || bufferSize < 0 ) {
-    cliSerialPrint("%s: Invalid buffer size \"%s\"", argv[0], argv[2]);
+    cliSerialPrint("%s: Invalid buffer size \"%s\"", argv[0], cliArg(argv, 2));
     return 0;
   }
 
@@ -368,10 +605,10 @@ int cliRead(const char ** argv)
     return 0;
   }
 
-  FRESULT result = f_open(&file, argv[1], FA_OPEN_EXISTING | FA_READ);
+  FRESULT result = f_open(&file, cliArg(argv, 1), FA_OPEN_EXISTING | FA_READ);
   if (result != FR_OK) {
     free(buffer);
-    cliSerialPrint("%s: File not found \"%s\"", argv[0], argv[1]);
+    cliSerialPrint("%s: File not found \"%s\"", argv[0], cliArg(argv, 1));
     return 0;
   }
 
@@ -403,16 +640,16 @@ int cliReadSD(const char ** argv)
   int numberOfSectors;
   int bufferSectors;
   if (toInt(argv, 1, &startSector) == 0 || startSector < 0 ) {
-    cliSerialPrint("%s: Invalid start sector \"%s\"", argv[0], argv[1]);
+    cliSerialPrint("%s: Invalid start sector \"%s\"", argv[0], cliArg(argv, 1));
     return 0;
   }
   if (toInt(argv, 2, &numberOfSectors) == 0 || numberOfSectors < 0 ) {
-    cliSerialPrint("%s: Invalid number of sectors \"%s\"", argv[0], argv[2]);
+    cliSerialPrint("%s: Invalid number of sectors \"%s\"", argv[0], cliArg(argv, 2));
     return 0;
   }
 
   if (toInt(argv, 3, &bufferSectors) == 0 || bufferSectors < 0 ) {
-    cliSerialPrint("%s: Invalid number of buffer sectors \"%s\"", argv[0], argv[3]);
+    cliSerialPrint("%s: Invalid number of buffer sectors \"%s\"", argv[0], cliArg(argv, 3));
     return 0;
   }
 
@@ -947,39 +1184,39 @@ int cliTestMemorySpeed()
 #if defined(DEBUG)
 int cliTest(const char ** argv)
 {
-  if (!strcmp(argv[1], "new")) {
+  if (!strcmp(cliArg(argv, 1), "new")) {
     return cliTestNew();
   }
 #if defined(COLORLCD)
 #if defined(DEBUG_LCD)
-  else if (!strcmp(argv[1], "graphics")) {
+  else if (!strcmp(cliArg(argv, 1), "graphics")) {
     return cliTestGraphics();
   }
 #endif
 #if defined(DEBUG_RAM)
-  else if (!strcmp(argv[1], "memspd")) {
+  else if (!strcmp(cliArg(argv, 1), "memspd")) {
     return cliTestMemorySpeed();
   }
 #endif
 #endif
   else {
-    cliSerialPrint("%s: Invalid argument \"%s\"", argv[0], argv[1]);
+    cliSerialPrint("%s: Invalid argument \"%s\"", argv[0], cliArg(argv, 1));
   }
   return 0;
 }
 
 int cliTrace(const char ** argv)
 {
-  if (!strcmp(argv[1], "on")) {
+  if (!strcmp(cliArg(argv, 1), "on")) {
     cliEnableDbg();
     cliTracesEnabled = true;
   }
-  else if (!strcmp(argv[1], "off")) {
+  else if (!strcmp(cliArg(argv, 1), "off")) {
     cliTracesEnabled = false;
     cliDisableDbg();
   }
   else {
-    cliSerialPrint("%s: Invalid argument \"%s\"", argv[0], argv[1]);
+    cliSerialPrint("%s: Invalid argument \"%s\"", argv[0], cliArg(argv, 1));
   }
   return 0;
 }
@@ -987,14 +1224,14 @@ int cliTrace(const char ** argv)
 int cliStackInfo(const char ** argv)
 {
   cliSerialPrint("[MENUS] %d available / %d bytes",
-                 task_get_stack_usage(&menusTaskId) * 4,
+                 task_get_stack_usage(&menusTaskId),
                  task_get_stack_size(&menusTaskId));
   cliSerialPrint("[MIXER] %d available / %d bytes",
-                 task_get_stack_usage(&mixerTaskId) * 4,
+                 task_get_stack_usage(&mixerTaskId),
                  task_get_stack_size(&mixerTaskId));
 #if defined(AUDIO)
   cliSerialPrint("[AUDIO] %d available / %d bytes",
-                 task_get_stack_usage(&audioTaskId) * 4,
+                 task_get_stack_usage(&audioTaskId),
                  task_get_stack_size(&audioTaskId));
 #endif
 #if defined(CLI)
@@ -1058,10 +1295,23 @@ int cliMemoryInfo(const char ** argv)
 int cliReboot(const char ** argv)
 {
 #if !defined(SIMU)
-  if (!strcmp(argv[1], "wdt")) {
+  if (!strcmp(cliArg(argv, 1), "wdt")) {
     // do a user requested watchdog test by pausing mixer thread
     pulsesStop();
   }
+#if defined(FIRMWARE_QSPI) || defined(BOOTLOADER_DFU)
+  else if (!strcmp(cliArg(argv, 1), "dfu")) {
+    // start the bootloader in DFU mode
+    abnormalRebootSetCmd(REBOOT_CMD_DFU);
+#if defined(BOOTLOADER_DFU)
+    abnormalRebootQuiesce();
+    abnormalRebootResetClocks();
+    abnormalRebootJump(FIRMWARE_ADDRESS);
+#else
+    NVIC_SystemReset();
+#endif
+  }
+#endif
   else {
     NVIC_SystemReset();
   }
@@ -1086,12 +1336,13 @@ const MemArea memAreas[] = {
 
 int cliSet(const char **argv)
 {
-  if (!strcmp(argv[1], "rtc")) {
+  if (!strcmp(cliArg(argv, 1), "rtc")) {
     struct gtm t;
-    int year, month, day, hour, minute, second;
+    int year, month, day, hour, minute, second, ms = 0;
+    int secOk = toSeconds(argv, 7, &second, &ms);
     if (toInt(argv, 2, &year) > 0 && toInt(argv, 3, &month) > 0 &&
         toInt(argv, 4, &day) > 0 && toInt(argv, 5, &hour) > 0 &&
-        toInt(argv, 6, &minute) > 0 && toInt(argv, 7, &second) > 0) {
+        toInt(argv, 6, &minute) > 0 && secOk > 0) {
       t.tm_year = year - TM_YEAR_BASE;
       t.tm_mon = month - 1;
       t.tm_mday = day;
@@ -1100,46 +1351,78 @@ int cliSet(const char **argv)
       t.tm_sec = second;
       // update local timestamp and get wday calculated
       g_rtcTime = gmktime(&t);
-      rtcSetTime(&t);
+      // the CLI is driven by a host, the menu is where someone sets it by hand
+      rtcSetTimeAt(&t, (uint16_t)ms);
+#if defined(DEBUG)
+      const struct RtcCalibReport * rep = rtcGetCalibrationReport();
+      if (rep->elapsed != 0) {
+        int32_t ppm10 = 0;
+        if (rep->elapsed > 0)
+          ppm10 = (int32_t)(((int64_t)rep->errorMs * 10000) / rep->elapsed);
+        cliSerialPrint("rtc drift = %d ms over %d s (%d ppm x10)", (int)rep->errorMs,
+                    (int)rep->elapsed, (int)ppm10);
+      }
+      int32_t units = rtcGetCalibration();
+      cliSerialPrint("rtc calibration: %s (now %d units, %d ppm x10)",
+                  rtcCalibrationResultText(rep->result), (int)units,
+                  (int)rtcCalibrationPpm10(units));
+#endif
     } else {
-      cliSerialPrint("%s: Invalid arguments \"%s\" \"%s\"", argv[0], argv[1],
-                  argv[2]);
+      cliSerialPrint("%s: Invalid arguments \"%s\" \"%s\"", argv[0], cliArg(argv, 1),
+                  cliArg(argv, 2));
       return -1;
     }
   }
+#if defined(DEBUG)
+  else if (!strcmp(cliArg(argv, 1), "rtccal")) {
+    int ppm = 0;
+    if (!strcmp(cliArg(argv, 2), "reset")) {
+      rtcResetCalibration();
+    } else if (toInt(argv, 2, &ppm) > 0) {
+      rtcSetCalibration(rtcCalibrationUnits(ppm));
+    } else {
+      cliSerialPrint("%s: expected \"reset\" or a ppm value", argv[0]);
+      return -1;
+    }
+    int32_t units = rtcGetCalibration();
+    cliSerialPrint("rtc calibration = %d units (%d ppm x10), reference = %u",
+                   (int)units, (int)rtcCalibrationPpm10(units),
+                   (unsigned)rtcGetCalibrationRef());
+  }
+#endif
 #if !defined(SOFTWARE_VOLUME) && defined(AUDIO)
-  else if (!strcmp(argv[1], "volume")) {
+  else if (!strcmp(cliArg(argv, 1), "volume")) {
     int level = 0;
     if (toInt(argv, 2, &level) > 0) {
       audioSetVolume(level);
     } else {
-      cliSerialPrint("%s: Invalid argument \"%s\" \"%s\"", argv[0], argv[1],
-                  argv[2]);
+      cliSerialPrint("%s: Invalid argument \"%s\" \"%s\"", argv[0], cliArg(argv, 1),
+                  cliArg(argv, 2));
       return -1;
     }
   }
 #endif
-  else if (!strcmp(argv[1], "rfmod")) {
+  else if (!strcmp(cliArg(argv, 1), "rfmod")) {
     int module = 0;
     if (toInt(argv, 2, &module) < 0) {
-      cliSerialPrint("%s: invalid module argument '%s'", argv[0], argv[2]);
+      cliSerialPrint("%s: invalid module argument '%s'", argv[0], cliArg(argv, 2));
       return -1;
     }
-    if (!strcmp(argv[3], "power")) {
-      if (!strcmp("on", argv[4])) {
+    if (!strcmp(cliArg(argv, 3), "power")) {
+      if (!strcmp("on", cliArg(argv, 4))) {
         modulePortSetPower(module, true);
-      } else if (!strcmp("off", argv[4])) {
+      } else if (!strcmp("off", cliArg(argv, 4))) {
         modulePortSetPower(module, false);
       } else {
-        cliSerialPrint("%s: invalid power argument '%s'", argv[0], argv[4]);
+        cliSerialPrint("%s: invalid power argument '%s'", argv[0], cliArg(argv, 4));
         return -1;
       }
-      cliSerialPrint("%s: rfmod %d power %s", argv[0], module, argv[4]);
+      cliSerialPrint("%s: rfmod %d power %s", argv[0], module, cliArg(argv, 4));
     }
-    else if (!strcmp(argv[3], "bootpin")) {
+    else if (!strcmp(cliArg(argv, 3), "bootpin")) {
       int level = 0;
       if (toInt(argv, 4, &level) < 0) {
-        cliSerialPrint("%s: invalid bootpin argument '%s'", argv[0], argv[4]);
+        cliSerialPrint("%s: invalid bootpin argument '%s'", argv[0], cliArg(argv, 4));
         return -1;
       }
       const auto* mod = modulePortGetModuleDescription(INTERNAL_MODULE);
@@ -1155,18 +1438,18 @@ int cliSet(const char **argv)
       }
     }
     else {
-      if (strlen(argv[2]) == 0) {
+      if (strlen(cliArg(argv, 2)) == 0) {
         cliSerialPrint("%s: missing rfmod arguments", argv[0]);
       } else {
-        cliSerialPrint("%s: invalid rfmod argument '%s'", argv[0], argv[3]);
+        cliSerialPrint("%s: invalid rfmod argument '%s'", argv[0], cliArg(argv, 3));
         return -1;
       }
     }
   }
-  else if (!strcmp(argv[1], "pulses")) {
+  else if (!strcmp(cliArg(argv, 1), "pulses")) {
     int level = 0;
     if (toInt(argv, 2, &level) < 0) {
-      cliSerialPrint("%s: invalid level argument '%s'", argv[0], argv[2]);
+      cliSerialPrint("%s: invalid level argument '%s'", argv[0], cliArg(argv, 2));
       return -1;
     }
 
@@ -1187,10 +1470,16 @@ int cliSet(const char **argv)
 static const etx_serial_driver_t* _sp_drv = nullptr;
 static void* _sp_ctx = nullptr;
 
+// TX side, if not the same as RX (external module)
+static const etx_serial_driver_t* _sp_tx_drv = nullptr;
+static void* _sp_tx_ctx = nullptr;
+
 static void _sp_Tx(uint8_t* buf, uint32_t len)
 {
+  auto drv = _sp_tx_drv ? _sp_tx_drv : _sp_drv;
+  auto ctx = _sp_tx_drv ? _sp_tx_ctx : _sp_ctx;
   while (len > 0) {
-    _sp_drv->sendByte(_sp_ctx, *(buf++));
+    drv->sendByte(ctx, *(buf++));
     len--;
   }
 }
@@ -1225,6 +1514,81 @@ static void spModuleDeInit(int port_n)
 }
 
 #endif // HARDWARE_INTERNAL_MODULE
+
+#if defined(HARDWARE_EXTERNAL_MODULE)
+static etx_module_state_t *spExtModuleState = nullptr;
+
+// Power cycle: the module's boot loader listens right after power on,
+// the ports are opened while the module is off.
+static void spExtModulePowerOff(int port_n)
+{
+  modulePortSetPower(port_n, false);
+  delay_ms(500);
+}
+
+static void spExtModulePowerOn(int port_n)
+{
+  _sp_drv = modulePortGetSerialDrv(spExtModuleState->rx);
+  _sp_ctx = modulePortGetCtx(spExtModuleState->rx);
+  modulePortSetPower(port_n, true);
+}
+
+// Half-duplex on S.PORT, as the FrSky firmware update
+// (frsky_firmware_update.cpp): the driver switches direction
+static void spExtModuleSportInit(int port_n, int baudrate)
+{
+  etx_serial_init params = {
+      .baudrate = (uint32_t)baudrate,
+      .encoding = ETX_Encoding_8N1,
+      .direction = ETX_Dir_TX_RX,
+      .polarity = ETX_Pol_Normal,
+  };
+
+  spExtModulePowerOff(port_n);
+  spExtModuleState =
+      modulePortInitSerial(port_n, ETX_MOD_PORT_SPORT, &params, false);
+  if (spExtModuleState) spExtModulePowerOn(port_n);
+}
+
+// As the MULTI firmware update (multi_firmware_update.cpp): TX on PPM,
+// RX on S.PORT
+static void spExtModulePpmInit(int port_n, int baudrate)
+{
+  etx_serial_init params = {
+      .baudrate = (uint32_t)baudrate,
+      .encoding = ETX_Encoding_8N1,
+      .direction = ETX_Dir_TX,
+      .polarity = ETX_Pol_Inverted,
+  };
+
+  spExtModulePowerOff(port_n);
+  spExtModuleState =
+      modulePortInitSerial(port_n, ETX_MOD_PORT_UART, &params, true);
+  if (!spExtModuleState) return;
+
+  params.direction = ETX_Dir_RX;
+  if (!modulePortInitSerial(port_n, ETX_MOD_PORT_SPORT, &params, true)) {
+    modulePortDeInit(spExtModuleState);
+    spExtModuleState = nullptr;
+    return;
+  }
+
+  _sp_tx_drv = modulePortGetSerialDrv(spExtModuleState->tx);
+  _sp_tx_ctx = modulePortGetCtx(spExtModuleState->tx);
+  spExtModulePowerOn(port_n);
+}
+
+static void spExtModuleDeInit(int port_n)
+{
+  modulePortSetPower(port_n, false);
+  modulePortDeInit(spExtModuleState);
+  spExtModuleState = nullptr;
+  _sp_drv = nullptr;
+  _sp_tx_drv = nullptr;
+  _sp_tx_ctx = nullptr;
+  delay_ms(200);
+}
+#endif // HARDWARE_EXTERNAL_MODULE
 
 #if defined(FLYSKY_GIMBAL)
 #include "flysky_gimbal_driver.h"
@@ -1267,6 +1631,16 @@ int cliSerialPassthrough(const char **argv)
     return -1;
   }
 
+  // optional last argument: also end when the host closes the port (DTR
+  // drop); off by default, tools close the port after starting passthrough
+  bool hangup = false;
+  int last = 1;
+  while (last + 1 < CLI_COMMAND_MAX_ARGS && argv[last + 1]) last++;
+  if (last > 1 && !strcmp(argv[last], "hangup")) {
+    hangup = true;
+    argv[last] = nullptr;
+  }
+
   int baudrate = 0;
   void (*initCB)(int, int) = nullptr;
   void (*deinitCB)(int) = nullptr;
@@ -1278,20 +1652,39 @@ int cliSerialPassthrough(const char **argv)
       cliSerialPrint("%s: invalid or missing port number", argv[0]);
       return -1;
     }
-    // 3rd argument (baudrate is optional)
-    if (toInt(argv, 3, &baudrate) <= 0) {
-      baudrate = 0;
+    // optional: baudrate, then mode (external module only)
+    int arg = 3;
+    if (argv[arg] && isdigit(argv[arg][0])) {
+      if (toInt(argv, arg++, &baudrate) <= 0) {
+        baudrate = 0;
+      }
     }
+    const char* mode = (argv[arg] && argv[arg][0]) ? argv[arg] : nullptr;
 
     switch(port_n) {
 #if defined(HARDWARE_INTERNAL_MODULE)
     case INTERNAL_MODULE:
+      if (mode) {
+        cliSerialPrint("%s: invalid argument '%s'", argv[0], mode);
+        return -1;
+      }
       initCB = spModuleInit;
       deinitCB = spModuleDeInit;
       break;
 #endif
-    // TODO:
-    //  - external module (S.PORT?)
+#if defined(HARDWARE_EXTERNAL_MODULE)
+    case EXTERNAL_MODULE:
+      if (!mode || !strcmp(mode, "sport")) {
+        initCB = spExtModuleSportInit;
+      } else if (!strcmp(mode, "ppm")) {
+        initCB = spExtModulePpmInit;
+      } else {
+        cliSerialPrint("%s: invalid mode '%s' (sport or ppm)", argv[0], mode);
+        return -1;
+      }
+      deinitCB = spExtModuleDeInit;
+      break;
+#endif
     default:
       cliSerialPrint("%s: invalid port # '%i'", argv[0], port_n);
       return -1;
@@ -1313,6 +1706,11 @@ int cliSerialPassthrough(const char **argv)
     cliSerialPrint("%s: invalid port type '%s'", argv[0], port_type);
     return -1;
   }
+
+  // host events from now on end the passthrough, also those during the
+  // module power cycle below
+  uint32_t breaks = usbSerialBreakCount();
+  uint32_t hangups = usbSerialHangupCount();
 
   //  stop pulses
   watchdogSuspend(200/*2s*/);
@@ -1336,13 +1734,23 @@ int cliSerialPassthrough(const char **argv)
     auto backupCB = cliReceiveCallBack;
     cliReceiveCallBack = _sp_Tx;
 
-    // loop until cable disconnected
-    while (usbPlugged()) {
+    // drop what the host sent before the switch, not for the CLI
+    xStreamBufferReset(cliRxBuffer);
+
+    // flashing protocols wait for each reply: don't batch USB IN data
+    usbSerialSetLowLatency(true);
+
+    // loop until cable disconnected, a break, or the port closed (hangup)
+    while (usbPlugged() && usbSerialBreakCount() == breaks &&
+           (!hangup || usbSerialHangupCount() == hangups)) {
 
       uint32_t cli_br = cliGetBaudRate();
       if (cli_br && (cli_br != (uint32_t)baudrate)) {
         baudrate = cli_br;
-        _sp_drv->setBaudrate(_sp_ctx, baudrate);
+        // not supported by softserial
+        if (_sp_drv->setBaudrate) _sp_drv->setBaudrate(_sp_ctx, baudrate);
+        if (_sp_tx_drv && _sp_tx_drv->setBaudrate)
+          _sp_tx_drv->setBaudrate(_sp_tx_ctx, baudrate);
       }
 
       uint8_t data;
@@ -1362,6 +1770,7 @@ int cliSerialPassthrough(const char **argv)
 
     // restore callsbacks
     cliReceiveCallBack = backupCB;
+    usbSerialSetLowLatency(false);
     if (deinitCB != nullptr) deinitCB(port_n);
   }
 
@@ -1437,11 +1846,17 @@ void printAudioVars()
     }
   }
 
-  cliSerialPrint("FragmentFifo:  ridx: %d, widx: %d",
-              audioQueue.fragmentsFifo.ridx, audioQueue.fragmentsFifo.widx);
-  cliSerialPrint("audioQueue:  readIdx: %d, writeIdx: %d, full: %d",
-              audioQueue.buffersFifo.readIdx, audioQueue.buffersFifo.writeIdx,
-              audioQueue.buffersFifo.bufferFull);
+  cliSerialPrint("FragmentFifo:  ridx: %d (slot %d), widx: %d (slot %d)",
+              audioQueue.fragmentsFifo.ridx,
+              audioQueue.fragmentsFifo.slot(audioQueue.fragmentsFifo.ridx),
+              audioQueue.fragmentsFifo.widx,
+              audioQueue.fragmentsFifo.slot(audioQueue.fragmentsFifo.widx));
+  cliSerialPrint("audioQueue:  readIdx: %d (slot %d), writeIdx: %d (slot %d), full: %d",
+              audioQueue.buffersFifo.readIdx,
+              audioQueue.buffersFifo.slot(audioQueue.buffersFifo.readIdx),
+              audioQueue.buffersFifo.writeIdx,
+              audioQueue.buffersFifo.slot(audioQueue.buffersFifo.writeIdx),
+              audioQueue.buffersFifo.full());
 
   cliSerialPrint("normalContext: %u",
               (uint32_t)audioQueue.normalContext.fragment.type);
@@ -1456,18 +1871,122 @@ void printAudioVars()
 #include "disk_cache.h"
 #endif
 
+#if defined(CLI_INPUT_INJECT)
+static uint32_t injKeys, injKeysUntil;
+
+// toInt() for optional arguments, which are null when omitted
+static int toIntOpt(const char ** argv, int index, int * val)
+{
+  if (!argv[index]) return 0;
+  return toInt(argv, index, val);
+}
+
+uint32_t cliInjectedKeys()
+{
+  return (injKeys && (int32_t)(time_get_ms() - injKeysUntil) < 0) ? injKeys : 0;
+}
+
+static int cliKey(const char ** argv)
+{
+  int ms = 100;
+  if (!argv[1] || toIntOpt(argv, 2, &ms) < 0) {
+    cliSerialPrint("%s: usage: key <key label> [<ms>]", argv[0]);
+    return -1;
+  }
+  for (int i = 0; i <= MAX_KEYS; i++) {
+    if (keyIsSupported((EnumKeys)i) && !strcasecmp(keysGetLabel((EnumKeys)i), argv[1])) {
+      injKeysUntil = time_get_ms() + ms;
+      injKeys = 1u << i;
+      return 0;
+    }
+  }
+  cliSerialPrint("%s: unknown key \"%s\", available:", argv[0], argv[1]);
+  for (int i = 0; i <= MAX_KEYS; i++) {
+    if (keyIsSupported((EnumKeys)i)) cliSerialPrint("  %s", keysGetLabel((EnumKeys)i));
+  }
+  return -1;
+}
+
+static uint32_t injTrims, injTrimsUntil;
+
+uint32_t cliInjectedTrims()
+{
+  return (injTrims && (int32_t)(time_get_ms() - injTrimsUntil) < 0) ? injTrims : 0;
+}
+
+// trim <label><+|-> [<ms>], e.g. "trim T1- 100"
+static int cliTrim(const char ** argv)
+{
+  int ms = 100;
+  if (!argv[1] || toIntOpt(argv, 2, &ms) < 0) {
+    cliSerialPrint("%s: usage: trim <label><+|-> [<ms>]", argv[0]);
+    return -1;
+  }
+  for (int i = 0; i < keysGetMaxTrims() * 2; i++) {
+    const char * label = getTrimLabel(i / 2);
+    size_t len = strlen(label);
+    if (!strncasecmp(label, argv[1], len) && argv[1][len] == ((i & 1) ? '+' : '-') &&
+        argv[1][len + 1] == '\0') {
+      injTrimsUntil = time_get_ms() + ms;
+      injTrims = 1u << i;
+      return 0;
+    }
+  }
+  cliSerialPrint("%s: unknown trim \"%s\", available:", argv[0], argv[1]);
+  for (int i = 0; i < keysGetMaxTrims() * 2; i++) {
+    cliSerialPrint("  %s%c", getTrimLabel(i / 2), (i & 1) ? '+' : '-');
+  }
+  return -1;
+}
+
+#if defined(COLORLCD) && (defined(ROTARY_ENCODER_NAVIGATION) || defined(USE_HATS_AS_KEYS))
+void lvglInjectRotary(int steps);
+
+static int cliRotary(const char ** argv)
+{
+  int steps = 0;
+  if (!argv[1] || toInt(argv, 1, &steps) <= 0) {
+    cliSerialPrint("%s: usage: rotary <steps> (negative = counter-clockwise)", argv[0]);
+    return -1;
+  }
+  lvglInjectRotary(steps);
+  return 0;
+}
+#endif
+
+#if defined(HARDWARE_TOUCH)
+void lvglInjectTouch(int x1, int y1, int x2, int y2, uint32_t ms);
+
+static int cliTouch(const char ** argv)
+{
+  int x1 = 0, y1 = 0, ms = 100, x2 = 0, y2 = 0;
+  if (!argv[1] || !argv[2] || toInt(argv, 1, &x1) <= 0 || toInt(argv, 2, &y1) <= 0 ||
+      toIntOpt(argv, 3, &ms) < 0) {
+    cliSerialPrint("%s: usage: touch <x> <y> [<ms>] [<x2> <y2>]", argv[0]);
+    return -1;
+  }
+  x2 = x1; y2 = y1;
+  if (toIntOpt(argv, 4, &x2) < 0 || toIntOpt(argv, 5, &y2) < 0) return -1;
+  if (ms <= 0) ms = 100;
+  lvglInjectTouch(x1, y1, x2, y2, ms);
+  return 0;
+}
+#endif
+
+#endif // CLI_INPUT_INJECT
+
 int cliDisplay(const char ** argv)
 {
   long long int address = 0;
 
   for (const MemArea * area = memAreas; area->name != nullptr; area++) {
-    if (!strcmp(area->name, argv[1])) {
+    if (!strcmp(area->name, cliArg(argv, 1))) {
       dump((uint8_t *)area->start, area->size);
       return 0;
     }
   }
 
-  if (!strcmp(argv[1], "keys")) {
+  if (!strcmp(cliArg(argv, 1), "keys")) {
     for (int i = 0; i <= MAX_KEYS; i++) {
       if (keyIsSupported((EnumKeys)i)) {
         cliSerialPrint("[Key %s] = %s",
@@ -1487,32 +2006,46 @@ int cliDisplay(const char ** argv)
       }
     }
   }
-  else if (!strcmp(argv[1], "adc")) {
+  else if (!strcmp(cliArg(argv, 1), "adc")) {
     for (int i = 0; i < adcGetMaxInputs(ADC_INPUT_ALL); i++) {
       cliSerialPrint("adc[%d] = %04X", i, getAnalogValue(i));
     }
   }
-  else if (!strcmp(argv[1], "outputs")) {
+  else if (!strcmp(cliArg(argv, 1), "outputs")) {
     for (int i = 0; i < MAX_OUTPUT_CHANNELS; i++) {
       cliSerialPrint("outputs[%d] = %04d", i, (int)channelOutputs[i]);
     }
   }
-  else if (!strcmp(argv[1], "rtc")) {
+  else if (!strcmp(cliArg(argv, 1), "rtc")) {
     struct gtm utm;
+    uint8_t sw100 = g_ms100;
     gettime(&utm);
-    cliSerialPrint("rtc = %4d-%02d-%02d %02d:%02d:%02d.%02d0", utm.tm_year+TM_YEAR_BASE, utm.tm_mon+1, utm.tm_mday, utm.tm_hour, utm.tm_min, utm.tm_sec, g_ms100);
+    cliSerialPrint("rtc = %4d-%02d-%02d %02d:%02d:%02d.%02d0", utm.tm_year+TM_YEAR_BASE, utm.tm_mon+1, utm.tm_mday, utm.tm_hour, utm.tm_min, utm.tm_sec, sw100);
+
+    // gettime() reports the software clock, which free runs on the system tick
+    struct gtm htm = {};
+    uint16_t hwMs = rtcGetTimeMs(&htm);
+    cliSerialPrint("rtc hw = %4d-%02d-%02d %02d:%02d:%02d.%03d", htm.tm_year+TM_YEAR_BASE,
+                   htm.tm_mon+1, htm.tm_mday, htm.tm_hour, htm.tm_min, htm.tm_sec, (int)hwMs);
+    int32_t skew = (int32_t)(((int64_t)gmktime(&utm) - gmktime(&htm)) * 1000
+                             + (int32_t)sw100 * 10 - hwMs);
+    cliSerialPrint("rtc software clock offset = %d ms", (int)skew);
+    int32_t units = rtcGetCalibration();
+    cliSerialPrint("rtc calibration = %d units (%d ppm x10), reference = %u",
+                   (int)units, (int)rtcCalibrationPpm10(units),
+                   (unsigned)rtcGetCalibrationRef());
   }
 #if defined(VOLUME_I2C_ADDRESS)
-  else if (!strcmp(argv[1], "volume")) {
+  else if (!strcmp(cliArg(argv, 1), "volume")) {
     cliSerialPrint("volume = %d", getVolume());
   }
 #endif
-  else if (!strcmp(argv[1], "uid")) {
+  else if (!strcmp(cliArg(argv, 1), "uid")) {
     char str[LEN_CPU_UID+1];
     getCPUUniqueID(str);
     cliSerialPrint("uid = %s", str);
   }
-  else if (!strcmp(argv[1], "tim")) {
+  else if (!strcmp(cliArg(argv, 1), "tim")) {
     int timerNumber;
     if (toInt(argv, 2, &timerNumber) > 0) {
       TIM_TypeDef * tim = TIM1;
@@ -1555,28 +2088,28 @@ int cliDisplay(const char ** argv)
     }
   }
 #if defined(DMA1_Stream7)
-  else if (!strcmp(argv[1], "dma")) {
+  else if (!strcmp(cliArg(argv, 1), "dma")) {
     cliSerialPrint("DMA1_Stream7");
     cliSerialPrint(" CR    0x%x", DMA1_Stream7->CR);
   }
 #endif
 #if defined(DEBUG_INTERRUPTS)
-  else if (!strcmp(argv[1], "int")) {
+  else if (!strcmp(cliArg(argv, 1), "int")) {
     printInterrupts();
   }
 #endif
 #if defined(DEBUG_TIMERS)
-  else if (!strcmp(argv[1], "dt")) {
+  else if (!strcmp(cliArg(argv, 1), "dt")) {
     printDebugTimers();
   }
 #endif
 #if defined(DEBUG_AUDIO)
-  else if (!strcmp(argv[1], "audio")) {
+  else if (!strcmp(cliArg(argv, 1), "audio")) {
     printAudioVars();
   }
 #endif
 #if defined(DISK_CACHE)
-  else if (!strcmp(argv[1], "dc")) {
+  else if (!strcmp(cliArg(argv, 1), "dc")) {
     DiskCacheStats stats = diskCache.getStats();
     uint32_t hitRate = diskCache.getHitRate();
     cliSerialPrint("Disk Cache stats: w:%u r: %u, h: %u(%0.1f%%), m: %u", stats.noWrites, (stats.noHits + stats.noMisses), stats.noHits, hitRate*0.1f, stats.noMisses);
@@ -1653,12 +2186,12 @@ int cliShowJitter(const char ** argv)
 int cliGps(const char ** argv)
 {
 
-  if (argv[1][0] == '$') {
+  if (cliArg(argv, 1)[0] == '$') {
     // send command to GPS
-    gpsSendFrame(argv[1]);
+    gpsSendFrame(cliArg(argv, 1));
   }
 #if defined(DEBUG)
-  else if (!strcmp(argv[1], "trace")) {
+  else if (!strcmp(cliArg(argv, 1), "trace")) {
     gpsTraceEnabled = !gpsTraceEnabled;
   }
 #endif
@@ -1673,17 +2206,17 @@ int cliGps(const char ** argv)
 int cliSpaceMouse(const char ** argv)
 {
 #if defined(DEBUG)
-  if (!strcmp(argv[1], "trace")) {
+  if (!strcmp(cliArg(argv, 1), "trace")) {
     spacemouseTraceEnabled = !spacemouseTraceEnabled;
   } else
 #endif
-  if (!strcmp(argv[1], "poll")) {
+  if (!strcmp(cliArg(argv, 1), "poll")) {
     spacemousePoll();
-  } else if (!strcmp(argv[1], "tare")) {
+  } else if (!strcmp(cliArg(argv, 1), "tare")) {
     spacemouseTare();
-  } else if (!strcmp(argv[1], "startstreaming")) {
+  } else if (!strcmp(cliArg(argv, 1), "startstreaming")) {
     spacemouseStartStreaming();
-  } else if (!strcmp(argv[1], "stopstreaming")) {
+  } else if (!strcmp(cliArg(argv, 1), "stopstreaming")) {
     spacemouseStopStreaming();
   }
   return 0;
@@ -1694,8 +2227,8 @@ int cliSpaceMouse(const char ** argv)
 int cliBlueTooth(const char ** argv)
 {
   int baudrate = 0;
-  if (!strncmp(argv[1], "AT", 2) || !strncmp(argv[1], "TTM", 3)) {
-    bluetooth.writeString(argv[1]);
+  if (!strncmp(cliArg(argv, 1), "AT", 2) || !strncmp(cliArg(argv, 1), "TTM", 3)) {
+    bluetooth.writeString(cliArg(argv, 1));
     char * line = bluetooth.readline();
     cliSerialPrint("<BT %s", line);
   }
@@ -1734,10 +2267,10 @@ static void testAccessDenied(uint32_t runs)
 
 int cliCrypt(const char ** argv)
 {
-  if (argv[1][0] == '\0')
+  if (cliArg(argv, 1)[0] == '\0')
     return -1;
 
-  strncpy((char*)cryptInput, argv[1], sizeof(cryptInput));
+  strncpy((char*)cryptInput, cliArg(argv, 1), sizeof(cryptInput));
   cliSerialPrint("Input:");
   dumpBody(cryptInput, sizeof(cryptInput));
   dumpEnd();
@@ -1813,8 +2346,26 @@ int cliResetGT911(const char** argv)
 #endif
 
 const CliCommand cliCommands[] = {
+#if defined(CLI_INPUT_INJECT)
+  { "key", cliKey, "<key label> [<ms>]" },
+  { "trim", cliTrim, "<label><+|-> [<ms>]" },
+#if defined(COLORLCD) && (defined(ROTARY_ENCODER_NAVIGATION) || defined(USE_HATS_AS_KEYS))
+  { "rotary", cliRotary, "<steps>" },
+#endif
+#if defined(HARDWARE_TOUCH)
+  { "touch", cliTouch, "<x> <y> [<ms>] [<x2> <y2>]" },
+#endif
+#endif // CLI_INPUT_INJECT
   { "beep", cliBeep, "[<frequency>] [<duration>]" },
   { "ls", cliLs, "<directory>" },
+#if defined(CLI_FILE_ACCESS)
+  { "lsl", cliLsl, "<directory>" },
+  { "fread", cliFRead, "<path> <offset> <len>" },
+  { "fwrite", cliFWrite, "<path> <offset> [<hex>]" },
+  { "fput", cliFPut, "<path> <offset> <len> (then <len> raw bytes)" },
+  { "rm", cliRm, "<path>" },
+  { "mkdir", cliMkdir, "<path>" },
+#endif
   { "read", cliRead, "<filename>" },
   { "readsd", cliReadSD, "<start sector> <sectors count> <read buffer size (sectors)>" },
   { "testsd", cliTestSD, "" },
@@ -1822,10 +2373,14 @@ const CliCommand cliCommands[] = {
 #if defined(PDM_CLOCK)
   { "rec", cliRecord, "<filename> [<seconds>]" },
 #endif
+#if defined(FIRMWARE_QSPI) || defined(BOOTLOADER_DFU)
+  { "reboot", cliReboot, "[wdt | dfu]" },
+#else
   { "reboot", cliReboot, "[wdt]" },
+#endif
   { "set", cliSet, "<what> <value>" },
 #if defined(ENABLE_SERIAL_PASSTHROUGH)
-  { "serialpassthrough", cliSerialPassthrough, "<port type> [<port number>] [<baudrate>]"},
+  { "serialpassthrough", cliSerialPassthrough, "<port type> [<port number>] [<baudrate>] [sport|ppm] [hangup]"},
 #endif
 #if defined(DEBUG)
   { "print", cliDisplay, "<address> [<size>] | <what>" },
@@ -1863,16 +2418,18 @@ const CliCommand cliCommands[] = {
 
 static int cliHelp(const char ** argv)
 {
+  // argv[1]: the command to describe, none (null) or empty: all commands
+  const char * name = cliArg(argv, 1);
   for (const CliCommand * command = cliCommands; command->name != nullptr; command++) {
-    if (argv[1][0] == '\0' || !strcmp(command->name, argv[0])) {
+    if (name[0] == '\0' || !strcmp(command->name, name)) {
       cliSerialPrint("%s %s", command->name, command->args);
-      if (argv[1][0] != '\0') {
+      if (name[0] != '\0') {
         return 0;
       }
     }
   }
-  if (argv[1][0] != '\0') {
-    cliSerialPrint("Invalid command \"%s\"", argv[0]);
+  if (name[0] != '\0') {
+    cliSerialPrint("Invalid command \"%s\"", name);
   }
   return -1;
 }

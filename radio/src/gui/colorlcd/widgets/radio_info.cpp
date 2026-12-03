@@ -34,8 +34,7 @@ class RadioInfoWidget : public Widget
       Widget(factory, parent, rect, screenNum, zoneNum)
   {
     // Logs
-    logsIcon = new StaticIcon(this, W_LOG_X, PAD_THREE, ICON_DOT,
-                              COLOR_THEME_PRIMARY2_INDEX);
+    logsIcon = new DotIcon(this, W_LOG_X, PAD_THREE, COLOR_THEME_PRIMARY2_INDEX);
     logsIcon->hide();
 
     usbIcon =
@@ -77,7 +76,7 @@ class RadioInfoWidget : public Widget
 
     batteryFill = lv_obj_create(lvobj);
     lv_obj_set_pos(batteryFill, W_AUDIO_X + 1, W_BATT_Y + 1);
-    lv_obj_set_size(batteryFill, W_BATT_FILL_W, W_BATT_FILL_H);
+    lv_obj_set_size(batteryFill, 0, W_BATT_FILL_H);
     lv_obj_set_style_bg_opa(batteryFill, LV_OPA_COVER, LV_PART_MAIN);
     update();
 
@@ -104,7 +103,7 @@ class RadioInfoWidget : public Widget
 
   void update() override
   {
-    if (_deleted) return;
+    if (deleted()) return;
 
     auto widgetData = getPersistentData();
 
@@ -116,7 +115,7 @@ class RadioInfoWidget : public Widget
 
   void foreground() override
   {
-    if (_deleted) return;
+    if (deleted()) return;
 
     usbIcon->show(usbPlugged());
     if (getSelectedUsbMode() == USB_UNSELECTED_MODE)
@@ -206,7 +205,7 @@ class RadioInfoWidget : public Widget
   uint8_t lastVol = 0;
   uint8_t lastBatt = 0;
   uint8_t lastRSSI = 0;
-  StaticIcon* logsIcon;
+  DotIcon* logsIcon;
   StaticIcon* usbIcon;
 #if defined(AUDIO)
   StaticIcon* audioScale;
@@ -246,14 +245,14 @@ class DateTimeWidget : public Widget
 
   void foreground() override
   {
-    if (_deleted) return;
+    if (deleted()) return;
 
     Widget::checkEvents();
   }
 
   void update() override
   {
-    if (_deleted) return;
+    if (deleted()) return;
 
     auto widgetData = getPersistentData();
 
@@ -295,14 +294,14 @@ class InternalGPSWidget : public Widget
         new StaticIcon(this, width() / 2 - PAD_LARGE - PAD_TINY, ICON_H,
                        ICON_TOPMENU_GPS, COLOR_THEME_PRIMARY3_INDEX);
 
-    numSats = new DynamicNumber<uint16_t>(
+    numSats = new DynamicNumber(DN_UNSIGNED, 
         this, {0, 1, width(), SATS_H}, [=] { return gpsData.numSat; },
         COLOR_THEME_PRIMARY2_INDEX, CENTERED | FONT(XS));
   }
 
   void foreground() override
   {
-    if (_deleted) return;
+    if (deleted()) return;
 
     bool hasGPS = serialGetModePort(UART_MODE_GPS) >= 0;
 
@@ -317,7 +316,7 @@ class InternalGPSWidget : public Widget
 
  protected:
   StaticIcon* icon;
-  DynamicNumber<uint16_t>* numSats;
+  DynamicNumber* numSats;
 
   static LAYOUT_VAL_SCALED(ICON_H, 19)
   static LAYOUT_VAL_SCALED(SATS_H, 12)

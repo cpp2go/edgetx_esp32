@@ -398,11 +398,9 @@ class GVarEditWindow : public Page
   {
     static const lv_coord_t col_dsc[] = {LV_GRID_FR(1), LV_GRID_FR(1),
                                          LV_GRID_FR(2), LV_GRID_TEMPLATE_LAST};
-    static const lv_coord_t row_dsc[] = {LV_GRID_CONTENT, LV_GRID_CONTENT,
-                                         LV_GRID_TEMPLATE_LAST};
 
     window->setFlexLayout();
-    FlexGridLayout grid(col_dsc, row_dsc, PAD_TINY);
+    FlexGridLayout grid(col_dsc, PAD_TINY);
 
     auto line = window->newLine(grid);
 
@@ -519,7 +517,7 @@ ModelGVarsPage::ModelGVarsPage(const PageDef& pageDef) :
 void ModelGVarsPage::cleanup()
 {
   if (hdr)
-    hdr->deleteLater();
+    hdr->closeWindow();
   hdr = nullptr;
 }
 
@@ -549,7 +547,7 @@ void ModelGVarsPage::build(Window* window)
       Menu* menu = new Menu();
       menu->addLine(STR_EDIT, [=]() {
         Window* editWindow = new GVarEditWindow(index);
-        editWindow->setCloseHandler([=]() { rebuild(window); });
+        editWindow->onClosing([=]() { rebuild(window); });
       });
       menu->addLine(STR_CLEAR, [=]() {
         for (auto& flightMode : g_model.flightModeData)

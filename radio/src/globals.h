@@ -55,6 +55,10 @@ extern uint8_t requiredSpeakerVolume;
 
 extern uint8_t requiredBacklightBright;
 
+#if defined(STATUS_LED_PWM)
+extern uint8_t requiredStatusLedBright;
+#endif
+
 PACK(struct MixState {
   uint16_t delay:14; // max = 2550
   uint8_t  activeMix:1;
@@ -69,6 +73,7 @@ extern int32_t act[MAX_MIXERS];
 // static variables used in evalFlightModeMixes - moved here so they don't interfere with the stack
 // It's also easier to initialize them here.
 extern int8_t  virtualInputsTrims[MAX_INPUTS];
+extern bool    virtualInputsTrimsReversed[MAX_INPUTS];
 
 extern int16_t anas [MAX_INPUTS];
 extern int16_t trims[MAX_TRIMS];

@@ -73,9 +73,8 @@ class LayoutChoice : public Button
     menu->select(
         std::distance(LayoutFactory::getRegisteredLayouts().begin(), it));
 
-    menu->setCloseHandler([=]() {
-      if (!menu->deleted())
-        update();
+    menu->onClosing([=]() {
+      update();
     });
   }
 
@@ -96,7 +95,7 @@ class LayoutChoice : public Button
 
     lv_coord_t w = bitmap->width;
     lv_coord_t h = bitmap->height;
-    lv_canvas_set_buffer(canvas, (void*)&bitmap->data[0], w, h, LV_IMG_CF_ALPHA_8BIT);
+    lv_canvas_set_buffer(canvas, (void*)&bitmap->data[0], w, h, LV_IMG_CF_ALPHA_4BIT);
   }
 };
 
@@ -107,8 +106,6 @@ static const lv_coord_t line_col_dsc[] = {LV_GRID_FR(2), LV_GRID_FR(1),
 static const lv_coord_t line_col_dsc[] = {LV_GRID_FR(1), LV_GRID_FR(1),
                                           LV_GRID_TEMPLATE_LAST};
 #endif
-static const lv_coord_t line_row_dsc[] = {LV_GRID_CONTENT,
-                                          LV_GRID_TEMPLATE_LAST};
 
 ScreenSetupPage::ScreenSetupPage(unsigned index, const PageDef& pageDef) :
     PageGroupItem(pageDef), customScreenIndex(index)
@@ -119,7 +116,7 @@ void ScreenSetupPage::build(Window* window)
 {
   window->setFlexLayout(LV_FLEX_FLOW_COLUMN, PAD_ZERO);
 
-  FlexGridLayout grid(line_col_dsc, line_row_dsc);
+  FlexGridLayout grid(line_col_dsc);
 
   // Layout choice...
   auto line = window->newLine(grid);
@@ -168,6 +165,8 @@ void ScreenSetupPage::build(Window* window)
         }
 
         buildLayoutOptions();
+
+        SET_DIRTY();
       };
 
   Window* btn = new LayoutChoice(line, getFactory, setLayout);
@@ -179,7 +178,7 @@ void ScreenSetupPage::build(Window* window)
   btn = new TextButton(line, rect_t{}, STR_SETUP_WIDGETS,
                        [=]() -> uint8_t {
     auto idx = customScreenIndex;
-    window->getParent()->deleteLater();
+    window->getParent()->closeWindow();
     new SetupWidgetsPage(idx);
     return 0;
   });
@@ -230,7 +229,7 @@ void ScreenSetupPage::buildLayoutOptions()
 {
   if (!layoutOptions) return;
 
-  FlexGridLayout grid(line_col_dsc, line_row_dsc);
+  FlexGridLayout grid(line_col_dsc);
   layoutOptions->setFlexLayout();
 
   // Layout options...
@@ -299,9 +298,6 @@ void ScreenSetupPage::addScreen()
     g_model.setScreenLayoutId(newIdx, factory->getId());
     TRACE("Add screen: add screen: LayoutId = %s", g_model.getScreenLayoutId(newIdx));
 
-#if VERSION_MAJOR == 2
-    Window::pageGroup()->deleteLater();
-#endif
     QuickMenu::openPage((QMPage)(QM_UI_SCREEN1 + newIdx));
 
     storageDirty(EE_MODEL);
@@ -309,22 +305,3 @@ void ScreenSetupPage::addScreen()
     TRACE("Add screen: factory is NULL");
   }
 }
-
-#if VERSION_MAJOR == 2
-ScreenAddPage::ScreenAddPage(const PageDef& pageDef) : PageGroupItem(pageDef)
-{
-}
-
-void ScreenAddPage::build(Window* window)
-{
-  std::string s(STR_QM_ADD_SCREEN);
-  strReplaceAll(s, "\n", " ");
-
-  new TextButton(window,
-                 rect_t{LCD_W / 2 - ADD_TXT_W / 2, window->height() / 2 - EdgeTxStyles::UI_ELEMENT_HEIGHT, ADD_TXT_W, EdgeTxStyles::UI_ELEMENT_HEIGHT},
-                 s, [this]() -> uint8_t {
-                    ScreenSetupPage::addScreen();
-                    return 0;
-                 });
-}
-#endif

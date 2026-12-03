@@ -29,8 +29,6 @@
 
 static const lv_coord_t col_dsc[] = {LV_GRID_FR(1), LV_GRID_FR(2),
                                      LV_GRID_TEMPLATE_LAST};
-static const lv_coord_t row_dsc[] = {LV_GRID_CONTENT,
-                                     LV_GRID_TEMPLATE_LAST};
 
 class BTDiscoverMenu : public Menu
 {
@@ -80,7 +78,7 @@ BluetoothTrainerWindow::BluetoothTrainerWindow(Window* parent) :
     Window(parent, rect_t{})
 {
   setFlexLayout();
-  FlexGridLayout grid(col_dsc, row_dsc, PAD_TINY);
+  FlexGridLayout grid(col_dsc, PAD_TINY);
 
   auto line = newLine(grid);
   state = new StaticText(line, rect_t{}, "");
@@ -125,7 +123,7 @@ void BluetoothTrainerWindow::refresh()
     } else if (bluetooth.state == BLUETOOTH_STATE_DISCOVER_START) {
       if(reusableBuffer.moduleSetup.bt.devicesCount && !menuopened) { // On first item found, open menu
         auto btdm = new BTDiscoverMenu();
-        btdm->setCloseHandler([=]() {
+        btdm->onClosing([=]() {
           menuopened = false;
           if(bluetooth.state != BLUETOOTH_STATE_BIND_REQUESTED)
             bluetooth.state = BLUETOOTH_STATE_IDLE;

@@ -22,7 +22,9 @@
 #include "edgetx.h"
 #include "translations/translation_def.h"
 
-#if defined(TRANSLATIONS_CN)
+#if defined(TRANSLATIONS_AR)
+#include "translations/i18n/ar.h"
+#elif defined(TRANSLATIONS_CN)
 #include "translations/i18n/cn.h"
 #elif defined(TRANSLATIONS_CZ)
 #include "translations/i18n/cz.h"
@@ -54,6 +56,8 @@
 #include "translations/i18n/se.h"
 #elif defined(TRANSLATIONS_RU)
 #include "translations/i18n/ru.h"
+#elif defined(TRANSLATIONS_SK)
+#include "translations/i18n/sk.h"
 #elif defined(TRANSLATIONS_TW)
 #include "translations/i18n/tw.h"
 #elif defined(TRANSLATIONS_UA)
@@ -90,18 +94,19 @@ bool isTextLangAvail(int lang)
 {
 #if defined(COLORLCD)
   // Skip languages with no translation files
-  return lang != LANG_HU && lang != LANG_SK;
+  return lang != LANG_HU;
 #else
   // Skip languages with no translation files or no unicode fonts
-  return lang != LANG_CN && lang != LANG_HE && lang != LANG_HU &&
-         lang != LANG_JP && lang != LANG_KO && lang != LANG_SK &&
-         lang != LANG_TW;
+  return lang != LANG_AR && lang != LANG_CN && lang != LANG_HE &&
+         lang != LANG_HU && lang != LANG_JP && lang != LANG_KO &&
+         lang != LANG_SK && lang != LANG_TW;
 #endif
 }
 
 // Order must match languagePack[]
 #if defined(COLORLCD)
 const LangStrings* const langStrings[] = {
+  &arLangStrings,
   &cnLangStrings,
   &czLangStrings,
   &daLangStrings,
@@ -120,12 +125,13 @@ const LangStrings* const langStrings[] = {
   &ptLangStrings,
   &ruLangStrings,
   &seLangStrings,
-  &enLangStrings,
+  &skLangStrings,
   &twLangStrings,
   &uaLangStrings,
 };
 #else
 const LangStrings* const langStrings[] = {
+  &enLangStrings,
   &enLangStrings,
   &czLangStrings,
   &daLangStrings,
@@ -149,6 +155,8 @@ const LangStrings* const langStrings[] = {
   &uaLangStrings,
 };
 #endif
+static_assert(DIM(langStrings) == LANG_COUNT,
+              "langStrings[] must have one entry per RadioLanguage");
 const LangStrings* currentLangStrings = &enLangStrings;
 
 // Static string

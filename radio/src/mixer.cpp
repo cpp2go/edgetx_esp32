@@ -22,6 +22,9 @@
 #include "edgetx.h"
 #include "edgetx_types.h"
 #include "timers.h"
+#if defined(VOICE_CONTROL_SENSOR)
+#include "drivers/CI1302_voice_integration.h"
+#endif
 #include "switches.h"
 #include "input_mapping.h"
 #include "mixes.h"
@@ -43,6 +46,7 @@
 uint8_t s_mixer_first_run_done = false;
 
 int8_t  virtualInputsTrims[MAX_INPUTS];
+bool    virtualInputsTrimsReversed[MAX_INPUTS];
 int16_t anas [MAX_INPUTS] = {0};
 int16_t trims[MAX_TRIMS] = {0};
 int32_t chans[MAX_OUTPUT_CHANNELS] = {0};
@@ -61,24 +65,38 @@ int16_t ex_chans[MAX_OUTPUT_CHANNELS] = {0}; // Outputs (before LIMITS) of the l
 int16_t cyc_anas[3] = {0};
 #endif
 
+// Source value in tenths of a percent
+static int32_t getSourceValuePrec1(int16_t src)
+{
+  int32_t result = getValue(src);
+  int idx = abs(src);
+  if (idx >= MIXSRC_FIRST_GVAR && idx <= MIXSRC_LAST_GVAR) {
+    // Gvars without decimal precision are whole percent
+    if (g_model.gvars[idx - MIXSRC_FIRST_GVAR].prec == 0)
+      result = result * 10;
+    return result;
+  }
+  return calcRESXto1000(result);
+}
+
 // TOOD: find better home for this.
 int32_t getSourceNumFieldValue(int16_t val, int16_t min, int16_t max)
 {
   int32_t result;
   SourceNumVal v; v.rawValue = val;
-  if (v.isSource) {
-    result = getValue(v.value);
-    if (abs(v.value) >= MIXSRC_FIRST_GVAR && v.value <= MIXSRC_LAST_GVAR) {
-      // Mimic behviour of GET_GVAR_PREC1
-      if (g_model.gvars[abs(v.value) - MIXSRC_FIRST_GVAR].prec == 0)
-        result = result * 10;
-    } else {
-      result = calcRESXto1000(result);
-    }
-  } else {
+  if (v.isSource)
+    result = getSourceValuePrec1(v.value);
+  else
     result = v.value * 10;
-  }
   return limit<int>(min * 10, result, max * 10);
+}
+
+int32_t getLimitNumFieldValue(uint16_t val, int32_t numOffset, int32_t min,
+                              int32_t max)
+{
+  LimitNumVal v; v.rawValue = val;
+  if (!v.isSource) return v.value + numOffset;
+  return limit<int32_t>(min, getSourceValuePrec1(v.value), max);
 }
 
 // #define EXTENDED_EXPO
@@ -236,6 +254,13 @@ void applyExpos(int16_t * anas, uint8_t mode, int16_t ovwrIdx, int16_t ovwrValue
           virtualInputsTrims[cur_chn] = src - MIXSRC_FIRST_STICK;
         else
           virtualInputsTrims[cur_chn] = -1;
+        // a negative weight or a decreasing custom curve (incl. !CVn)
+        // reverses the input, so its trim must follow
+        bool reversed = (weight < 0);
+        if (ed->curve.type == CURVE_REF_CUSTOM && ed->curve.value &&
+            applyCurve(RESX, ed->curve) < applyCurve(-RESX, ed->curve))
+          reversed = !reversed;
+        virtualInputsTrimsReversed[cur_chn] = reversed;
         // if (srcRaw < 0) v = -v;
         anas[cur_chn] = v;
       } else {
@@ -391,6 +416,9 @@ getvalue_t _getValue(mixsrc_t i, bool* valid)
   else if (i == MIXSRC_TILT_Y) {
     return gyroScaledY();
   }
+  else if (i == MIXSRC_G_FORCE) {
+    return gyroScaledG();
+  }
 #endif
 
 #if defined(PCBHORUS)
@@ -400,6 +428,16 @@ getvalue_t _getValue(mixsrc_t i, bool* valid)
 #else
     return 0;
 #endif
+  }
+#endif
+
+#if defined(VOICE_CONTROL_SENSOR)
+  else if (i == MIXSRC_VGR || i == MIXSRC_VFL) {
+    getvalue_t voiceVal = 0;
+    // false also means "configured as None" here, not just "unknown source".
+    if (!CI1302_voiceIntegrationMixSrcValue(i, &voiceVal) && valid != nullptr)
+      *valid = false;
+    return voiceVal;
   }
 #endif
 
@@ -506,6 +544,21 @@ getvalue_t _getValue(mixsrc_t i, bool* valid)
 
   else if (i == MIXSRC_TX_VOLTAGE) {
     return g_vbat100mV;
+#if defined(MODULE_BATTERY_SENSOR)
+  } else if (i == MIXSRC_TX_BAT_CURRENT) {
+#if defined(SIMU)
+    return 0;
+#else
+    return divRoundClosest(batterySensorCurrent(), 100);
+#endif
+  } else if (i == MIXSRC_TX_BAT_POWER) {
+#if defined(SIMU)
+    return 0;
+#else
+    return divRoundClosest(batterySensorVoltage(), 100) *
+           divRoundClosest(batterySensorCurrent(), 100);
+#endif
+#endif
   } else if (i < MIXSRC_FIRST_TIMER) {
     // TX_TIME + SPARES
 #if defined(RTCLOCK)
@@ -642,6 +695,10 @@ void evalInputs(uint8_t mode)
     }
   }
 
+#if defined(VOICE_CONTROL_SENSOR) && !defined(SIMU)
+  CI1302_voiceMotionControlApplyToInputs(pots_offset);
+#endif
+
   // EXPOs
   applyExpos(anas, mode);
 
@@ -716,13 +773,19 @@ int getSourceTrimOrigin(int source)
 
 int getSourceTrimValue(int source, int stickValue=0)
 {
-  auto origin = getSourceTrimOrigin(source);
+  int rv = 0;
+  auto absSource = abs(source);
+  auto origin = getSourceTrimOrigin(absSource);
   if (origin >= 0) {
-    return getStickTrimValue(origin, stickValue);
+    if (absSource >= MIXSRC_FIRST_INPUT && absSource <= MIXSRC_LAST_INPUT &&
+        virtualInputsTrimsReversed[absSource - MIXSRC_FIRST_INPUT]) {
+      rv = -getStickTrimValue(origin, -stickValue);
+    } else {
+      rv = getStickTrimValue(origin, stickValue);
+    }
+    if (source < 0) rv = -rv;
   }
-  else {
-    return 0;
-  }
+  return rv;
 }
 
 constexpr bitfield_channels_t all_channels_dirty = (bitfield_channels_t)-1;
@@ -978,7 +1041,7 @@ void evalFlightModeMixes(uint8_t mode, uint8_t tick10ms)
       if (applyOffsetAndCurve) {
         bool applyTrims = !(mode & e_perout_mode_notrims);
         if (!applyTrims && g_model.thrTrim) {
-          auto origin = getSourceTrimOrigin(srcRaw);
+          auto origin = getSourceTrimOrigin(srcRawAbs);
           if (origin == g_model.getThrottleStickTrimSource() - MIXSRC_FIRST_TRIM) {
             applyTrims = true;
           }

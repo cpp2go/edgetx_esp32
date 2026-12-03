@@ -65,7 +65,7 @@ ButtonBase::ButtonBase(Window* parent, const rect_t& rect,
 
 void ButtonBase::check(bool checked)
 {
-  if (!_deleted) {
+  if (!deleted()) {
     if (checked != this->checked()) {
       if (checked)
         lv_obj_add_state(lvobj, LV_STATE_CHECKED);
@@ -108,6 +108,11 @@ void ButtonBase::setCheckHandler(std::function<void(void)> handler)
   if (checkHandler) checkHandler();
 }
 
+void ButtonBase::setPressHandler(std::function<uint8_t(void)> handler)
+{
+  pressHandler = std::move(handler);
+}
+
 //-----------------------------------------------------------------------------
 
 TextButton::TextButton(Window* parent, const rect_t& rect, std::string text,
@@ -126,6 +131,11 @@ void TextButton::setText(std::string value)
     text = std::move(value);
     lv_label_set_text(label, text.c_str());
   }
+}
+
+void TextButton::setFont(FontIndex font)
+{
+  etx_font(label, font);
 }
 
 //-----------------------------------------------------------------------------
@@ -156,7 +166,7 @@ MomentaryButton::MomentaryButton(Window* parent, const rect_t& rect, std::string
   lv_obj_center(label);
 }
 
-bool MomentaryButton::customEventHandler(lv_event_code_t code)
+bool MomentaryButton::customEventHandler(lv_event_code_t code, lv_event_t *e)
 {
   switch (code) {
     case LV_EVENT_PRESSED:
@@ -173,4 +183,17 @@ bool MomentaryButton::customEventHandler(lv_event_code_t code)
     default:
       return false;
   };
+}
+
+void MomentaryButton::setText(std::string value)
+{
+    if (value != text) {
+        text = std::move(value);
+        lv_label_set_text(label, text.c_str());
+    }
+}
+
+void MomentaryButton::setFont(FontIndex font)
+{
+    etx_font(label, font);
 }

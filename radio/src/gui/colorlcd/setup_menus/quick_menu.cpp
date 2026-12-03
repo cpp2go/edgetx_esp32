@@ -59,7 +59,6 @@ int QMMainDef::getIndex(QMPage n) const
 
 //-----------------------------------------------------------------------------
 
-#if VERSION_MAJOR > 2
 class QuickSubMenu
 {
  public:
@@ -211,7 +210,7 @@ class QuickSubMenu
   void clearSubMenu()
   {
     if (subMenu) {
-      subMenu->deleteLater();
+      subMenu->closeWindow();
       subMenu = nullptr;
     }
   }
@@ -223,7 +222,6 @@ class QuickSubMenu
   QuickMenuGroup* subMenu = nullptr;
   ButtonBase* menuButton = nullptr;
 };
-#endif
 
 //-----------------------------------------------------------------------------
 
@@ -249,7 +247,7 @@ void QuickMenu::openQuickMenu()
 
 void QuickMenu::shutdownQuickMenu()
 {
-  if (instance) instance->deleteLater();
+  if (instance) instance->closeWindow();
 }
 
 QuickMenu::QuickMenu() :
@@ -266,6 +264,8 @@ QuickMenu::QuickMenu() :
 
   auto mask = getBuiltinIcon(ICON_TOP_LOGO);
   new StaticIcon(this, (QM_W - mask->width) / 2, 0, ICON_TOP_LOGO, COLOR_THEME_QM_FG_INDEX);
+  mask = getBuiltinIcon(ICON_BTN_CLOSE);
+  new StaticIcon(this, LCD_W - mask->width + 1, (EdgeTxStyles::UI_ELEMENT_HEIGHT - mask->height) / 2, ICON_BTN_CLOSE, COLOR_THEME_QM_FG_INDEX);
 
   new ButtonBase(
     this, {0, 0, QM_W, EdgeTxStyles::UI_ELEMENT_HEIGHT},
@@ -280,44 +280,31 @@ QuickMenu::QuickMenu() :
 
   mainMenu = new QuickMenuGroup(box);
 
-#if VERSION_MAJOR > 2
   box = new Window(this, {QM_SUB_X, QM_SUB_Y, QM_SUB_W, QM_SUB_H});
 
   updateFavorites();
-#endif
 
   for (int i = 0; qmTopItems[i].icon != EDGETX_ICONS_COUNT; i += 1) {
     if (qmTopItems[i].pageAction == QM_ACTION) {
       mainMenu->addButton(qmTopItems[i].icon, STR_VAL(qmTopItems[i].qmTitle),
                   [=]() { topMenuAction(i); }, qmTopItems[i].enabled);
-#if VERSION_MAJOR > 2
     } else {
       auto sub = new QuickSubMenu(box, this, &qmTopItems[i]);
       sub->addButton();
       subMenus.emplace_back(sub);
-#endif
     }
   }
-}
 
-void QuickMenu::deleteLater()
-{
-  if (!_deleted) {
+  onClosing([=] () {
     instance = nullptr;
-    NavWindow::deleteLater();
-  }
+  });
 }
 
 void QuickMenu::openQM(PageGroupBase* newPageGroup, QMPage newCurPage)
 {
   pushLayer();
 
-#if VERSION_MAJOR == 2
-  curPage = QM_NONE;
-#endif
-
   mainMenu->doLayout(QM_MAIN_COLS);
-#if VERSION_MAJOR > 2
   for (size_t i = 0; i < subMenus.size(); i += 1)
     subMenus[i]->doLayout();
 
@@ -336,7 +323,6 @@ void QuickMenu::openQM(PageGroupBase* newPageGroup, QMPage newCurPage)
       curPage = QM_NONE;
     }
   }
-#endif
 
   show();
   lv_obj_move_foreground(lvobj);
@@ -354,14 +340,12 @@ void QuickMenu::openQM(PageGroupBase* newPageGroup, QMPage newCurPage)
       mainMenu->setDisabled(false);
       setFocus(curPage);
     } else {
-#if VERSION_MAJOR > 2
       for (int i = 0; qmTopItems[i].icon != EDGETX_ICONS_COUNT; i += 1) {
         if (qmTopItems[i].qmPage == curPage && qmTopItems[i].pageAction == QM_ACTION) {
           mainMenu->setCurrent(i);
           break;
         }
       }
-#endif
       focusMainMenu();
     }
   }
@@ -485,7 +469,6 @@ std::vector<std::string>& QuickMenu::menuPageNames(bool forFavorites)
   return qmPages;
 }
 
-#if VERSION_MAJOR > 2
 void QuickMenu::resetFavorites()
 {
   if (instance)
@@ -565,7 +548,6 @@ bool QuickMenu::setupFavorite(int favIdx, int favBtn)
 
   return false;
 }
-#endif
 
 void QuickMenu::setCurrentPage(QMPage newPage, EdgeTxIcon newIcon)
 {
@@ -577,10 +559,8 @@ void QuickMenu::focusMainMenu()
 {
   inSubMenu = false;
   mainMenu->activate();
-#if VERSION_MAJOR > 2
   for(auto sub : subMenus)
     sub->setDisabled(true);
-#endif
 }
 
 void QuickMenu::onSelect(bool close)
@@ -609,14 +589,12 @@ void QuickMenu::onCancel()
 
 void QuickMenu::setFocus(QMPage selection)
 {
-#if VERSION_MAJOR > 2
   for(auto sub : subMenus) {
     if (sub->isSubMenu(selection, curIcon)) {
       sub->setCurrent(selection);
       return;
     }
   }
-#endif
 }
 
 void QuickMenu::enableSubMenu()
@@ -645,14 +623,12 @@ void QuickMenu::afterPG()
 {
   auto b = mainMenu->getFocusedButton();
   if (b) {
-#if VERSION_MAJOR > 2
     for(auto sub : subMenus) {
       if (sub->isSubMenu(b)) {
         sub->activate();
         return;
       }
     }
-#endif
     focusMainMenu();
     curPage = QM_NONE;
   }

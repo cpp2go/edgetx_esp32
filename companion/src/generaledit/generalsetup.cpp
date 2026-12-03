@@ -34,6 +34,17 @@ constexpr char FIM_TEMPLATESETUP[]  {"Template Setup"};
 constexpr char FIM_BACKLIGHTMODE[]  {"Backlight Mode"};
 constexpr char FIM_CONTROLSRC[]     {"Control Source"};
 
+static void populateStatusLedColorCB(QComboBox * cb, int available, unsigned int value)
+{
+  cb->clear();
+  cb->addItem(QObject::tr("Default"), GeneralSettings::STATUS_LED_COLOR_DEFAULT);
+  if (available & 0b001) cb->addItem(QObject::tr("Red"), GeneralSettings::STATUS_LED_COLOR_RED);
+  if (available & 0b010) cb->addItem(QObject::tr("Green"), GeneralSettings::STATUS_LED_COLOR_GREEN);
+  if (available & 0b100) cb->addItem(QObject::tr("Blue"), GeneralSettings::STATUS_LED_COLOR_BLUE);
+  // a colour this radio lacks shows as Default, which is what the radio does
+  cb->setCurrentIndex(qMax(0, cb->findData(value)));
+}
+
 GeneralSetupPanel::GeneralSetupPanel(QWidget * parent, GeneralSettings & generalSettings,
   Firmware * firmware, CompoundItemModelFactory * sharedItemModels):
 GeneralPanel(parent, generalSettings, firmware),
@@ -66,6 +77,38 @@ ui(new Ui::GeneralSetup)
   if (ui->brightCtrl_CB->currentIndex() < 0 && generalSettings.backlightSrc.toValue() == 0)
     ui->brightCtrl_CB->setCurrentIndex(Helpers::getFirstPosValueIndex(ui->brightCtrl_CB));
 
+  if (Boards::getCapability(board, Board::HasStatusLedPwm)) {
+    ui->statusLedBright_SB->setValue(100 - generalSettings.statusLedDim);
+
+    ui->statusLedCtrl_CB->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    ui->statusLedCtrl_CB->setModel(panelFilteredModels->getItemModel(FIM_CONTROLSRC));
+    ui->statusLedCtrl_CB->setCurrentIndex(ui->statusLedCtrl_CB->findData(generalSettings.statusLedSrc.toValue()));
+    if (ui->statusLedCtrl_CB->currentIndex() < 0 && generalSettings.statusLedSrc.toValue() == 0)
+      ui->statusLedCtrl_CB->setCurrentIndex(Helpers::getFirstPosValueIndex(ui->statusLedCtrl_CB));
+  }
+  else {
+    ui->label_statusLedBright->hide();
+    ui->statusLedBright_SB->hide();
+    ui->label_statusLedCtrl->hide();
+    ui->statusLedCtrl_CB->hide();
+  }
+
+  // a colour per phase needs at least two colours to choose from
+  int ledColors = Boards::getCapability(board, Board::StatusLedColors);
+  if (qPopulationCount((quint32)ledColors) >= 2) {
+    populateStatusLedColorCB(ui->statusLedError_CB, ledColors, generalSettings.statusLedError);
+    populateStatusLedColorCB(ui->statusLedReady_CB, ledColors, generalSettings.statusLedReady);
+    populateStatusLedColorCB(ui->statusLedEmit_CB, ledColors, generalSettings.statusLedEmit);
+  }
+  else {
+    ui->label_statusLedError->hide();
+    ui->statusLedError_CB->hide();
+    ui->label_statusLedReady->hide();
+    ui->statusLedReady_CB->hide();
+    ui->label_statusLedEmit->hide();
+    ui->statusLedEmit_CB->hide();
+  }
+
   ui->backlightswCB->setModel(panelFilteredModels->getItemModel(FIM_BACKLIGHTMODE));
   ui->backlightswCB->setCurrentIndex(ui->backlightswCB->findData(generalSettings.backlightMode));
 
@@ -97,10 +140,11 @@ ui(new Ui::GeneralSetup)
   ui->adjustRTC->setChecked(generalSettings.adjustRTC);
   ui->usbModeCB->setCurrentIndex(generalSettings.usbMode);
 
-  // "Charge while radio on" is only available on RadioMaster radios
-  // that expose the charger-enable pin (rm-h750 based targets).
+  // "Charge while radio on" is only available on radios that expose a
+  // charger-enable pin (rm-h750 based targets and the BETAFPV N14).
   if (IS_RADIOMASTER_TX16SMK3(board) || IS_RADIOMASTER_TX15(board) ||
-      IS_RADIOMASTER_GX15(board)) {
+      IS_RADIOMASTER_GX15(board) || IS_RADIOMASTER_GX10(board) ||
+      IS_BETAFPV_N14(board)) {
     ui->usbChargeChkB->setChecked(!generalSettings.usbChargeDisabled); // Default is zero=checked
   }
   else {
@@ -125,6 +169,14 @@ ui(new Ui::GeneralSetup)
     ui->jackModeCB->hide();
   }
 
+  if (Boards::getCapability(board, Board::RotaryEncoderNavigation)) {
+    populateRotEncModeCB();
+  }
+  else {
+    ui->rotEncMode_label->hide();
+    ui->rotEncMode_CB->hide();
+  }
+
   ui->volume_SL->setMaximum(Boards::getCapability(board, Board::MaxVolume));
 
   if (!IS_FAMILY_HORUS_OR_T16(board)) {
@@ -146,11 +198,16 @@ ui(new Ui::GeneralSetup)
 
   if (Boards::getCapability(firmware->getBoard(), Board::HasColorLcd)) {
     ui->backlightautoSB->setMinimum(5);
+    // colour LCDs have no contrast setting
+    ui->label_contrast->hide();
+    ui->contrastSB->hide();
+    ui->contrastSB->setDisabled(true);
   }
-
-  ui->contrastSB->setMinimum(Boards::getCapability(board, Board::MinContrast));
-  ui->contrastSB->setMaximum(Boards::getCapability(board, Board::MaxContrast));
-  ui->contrastSB->setValue(generalSettings.contrast);
+  else {
+    ui->contrastSB->setMinimum(Boards::getCapability(board, Board::MinContrast));
+    ui->contrastSB->setMaximum(Boards::getCapability(board, Board::MaxContrast));
+    ui->contrastSB->setValue(generalSettings.contrast);
+  }
 
   if (Boards::getCapability(board, Board::LcdOLED)) {
     // OLED radios have no backlight - "contrast" is the panel brightness
@@ -252,6 +309,7 @@ void GeneralSetupPanel::on_timezoneLE_textEdited(const QString &text)
 
 // Copied from tts.h
 enum RadioLanguage {
+  LANG_AR,
   LANG_CN,
   LANG_CZ,
   LANG_DA,
@@ -279,6 +337,7 @@ enum RadioLanguage {
 // Order must match RadioLanguage
 // Note: these align with the radio NOT computer locales - TODO harmonise with ISO and one list!!!
 static const char* langStrings[][2] = {
+  { "Arabic", "ar" },
   { "Chinese", "cn" },
   { "Czech", "cz" },
   { "Danish", "da" },
@@ -318,6 +377,7 @@ void GeneralSetupPanel::populateTextLangCB(QComboBox* b, const char* currLang, b
   // Available text languages
   // B&W
   static RadioLanguage bwLangs[] = {
+    // LANG_AR,   // no fonts
     // LANG_CN,   // no fonts
     LANG_CZ,
     LANG_DA,
@@ -336,13 +396,14 @@ void GeneralSetupPanel::populateTextLangCB(QComboBox* b, const char* currLang, b
     LANG_PT,
     LANG_RU,
     LANG_SE,
-    // LANG_SK,   // no translation file
+    // LANG_SK,   // no fonts
     // LANG_TW,   // no fonts
     LANG_UA,
     LANG_COUNT
   };
   // Color
   static RadioLanguage colorLangs[] = {
+    LANG_AR,
     LANG_CN,
     LANG_CZ,
     LANG_DA,
@@ -361,7 +422,7 @@ void GeneralSetupPanel::populateTextLangCB(QComboBox* b, const char* currLang, b
     LANG_PT,
     LANG_RU,
     LANG_SE,
-    // LANG_SK,   // no translation file
+    LANG_SK,
     LANG_TW,
     LANG_UA,
     LANG_COUNT
@@ -553,6 +614,32 @@ void GeneralSetupPanel::showLabelSelectOptions()
   }
 }
 
+void GeneralSetupPanel::populateRotEncModeCB()
+{
+  QComboBox * b = ui->rotEncMode_CB;
+  QString strings[] = { tr("Normal"), tr("Inverted"), tr("Vertical Inverted, Horizontal Normal"), tr("Vertical Inverted, Horizontal Alternate"),  tr("Normal, Edit Inverted") };
+  int itemCount = 5;
+
+  // colour LCD radios only support Normal and Inverted
+  if (Boards::getCapability(firmware->getBoard(), Board::HasColorLcd)) {
+    itemCount = 2;
+  }
+
+  b->clear();
+  for (int i = 0; i < itemCount; i++) {
+    b->addItem(strings[i], 0);
+  }
+  b->setCurrentIndex(generalSettings.rotEncMode);
+}
+
+void GeneralSetupPanel::on_rotEncMode_CB_currentIndexChanged(int index)
+{
+  if (!lock) {
+    generalSettings.rotEncMode = index;
+    emit modified();
+  }
+}
+
 void GeneralSetupPanel::on_faimode_CB_stateChanged(int)
 {
   if (!lock) {
@@ -717,6 +804,49 @@ void GeneralSetupPanel::on_brightCtrl_CB_currentIndexChanged(int index)
 {
   if (!lock) {
     generalSettings.backlightSrc = RawSource(ui->brightCtrl_CB->itemData(ui->brightCtrl_CB->currentIndex()).toInt());
+    emit modified();
+  }
+}
+
+void GeneralSetupPanel::on_statusLedBright_SB_editingFinished()
+{
+  if (!lock) {
+    // the radio steps in tens, keep typed values on the same grid
+    int value = qBound(10, (ui->statusLedBright_SB->value() + 5) / 10 * 10, 100);
+    ui->statusLedBright_SB->setValue(value);
+    generalSettings.statusLedDim = 100 - value;
+    emit modified();
+  }
+}
+
+void GeneralSetupPanel::on_statusLedCtrl_CB_currentIndexChanged(int index)
+{
+  if (!lock) {
+    generalSettings.statusLedSrc = RawSource(ui->statusLedCtrl_CB->itemData(ui->statusLedCtrl_CB->currentIndex()).toInt());
+    emit modified();
+  }
+}
+
+void GeneralSetupPanel::on_statusLedError_CB_currentIndexChanged(int index)
+{
+  if (!lock) {
+    generalSettings.statusLedError = ui->statusLedError_CB->itemData(index).toUInt();
+    emit modified();
+  }
+}
+
+void GeneralSetupPanel::on_statusLedReady_CB_currentIndexChanged(int index)
+{
+  if (!lock) {
+    generalSettings.statusLedReady = ui->statusLedReady_CB->itemData(index).toUInt();
+    emit modified();
+  }
+}
+
+void GeneralSetupPanel::on_statusLedEmit_CB_currentIndexChanged(int index)
+{
+  if (!lock) {
+    generalSettings.statusLedEmit = ui->statusLedEmit_CB->itemData(index).toUInt();
     emit modified();
   }
 }

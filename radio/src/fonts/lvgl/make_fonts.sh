@@ -62,13 +62,14 @@ get_translation_symbols() {
     TW_SYMBOLS=$(python3 get_char_ck.py "${TRANSLATIONS_DIR}/tw.h" 2>/dev/null || echo "")
     CN_SYMBOLS=$(python3 get_char_ck.py "${TRANSLATIONS_DIR}/cn.h" 2>/dev/null || echo "")
     JP_SYMBOLS=$(python3 get_char_jp.py "${TRANSLATIONS_DIR}/jp.h" 2>/dev/null || echo "")
+    AR_SYMBOLS=$(python3 get_char_ar.py "${TRANSLATIONS_DIR}/ar.h" 2>/dev/null || echo "")
     HE_SYMBOLS=$(python3 get_char_he.py "${TRANSLATIONS_DIR}/he.h" 2>/dev/null || echo "")
     KO_SYMBOLS=$(python3 get_char_ko.py "${TRANSLATIONS_DIR}/ko.h" 2>/dev/null || echo "")
     RU_SYMBOLS=$(python3 get_char_cyrillic.py "${TRANSLATIONS_DIR}/ru.h" 2>/dev/null || echo "")
     UA_SYMBOLS=$(python3 get_char_cyrillic.py "${TRANSLATIONS_DIR}/ua.h" 2>/dev/null || echo "")
 
     # Export variables for later use
-    export TW_SYMBOLS CN_SYMBOLS JP_SYMBOLS HE_SYMBOLS KO_SYMBOLS RU_SYMBOLS UA_SYMBOLS
+    export TW_SYMBOLS CN_SYMBOLS JP_SYMBOLS AR_SYMBOLS HE_SYMBOLS KO_SYMBOLS RU_SYMBOLS UA_SYMBOLS
 }
 
 function compress_font() {
@@ -107,6 +108,8 @@ function make_font_no_sym_no_trans() {
   local sfx=$4
   local dir=$5
 
+  # Used for LXL and XXL sized fonts - use 2 bpp to reduce memory size if needed
+
   echo "Creating basic font: ${name}_${sfx} (size: ${size})"
   
   lv_font_conv --no-prefilter --bpp 4 --size "${size}" \
@@ -131,6 +134,23 @@ function make_en_font() {
                --font "${ARROWS_FONT}" -r "${ARROWS}" \
                --font "${SYMBOLS_FONT_REL}" -r "${SYMBOLS}" \
                --format lvgl -o "${dir}/lv_font_${name}_${sfx}.c" --force-fast-kern-format --no-compress
+}
+
+function make_en_bold_font_lz4() {
+  local name=$1
+  local latin_ttf=$2
+  local size=$3
+  local sfx=$4
+  local dir=$5
+
+  # Same base char set as STD font; but without extra symbols (use LVGL fallback to STD for missing chars)
+  echo "Creating EN compressed bold font: ${name}_${sfx} (size: ${size})"
+  
+  # Use relative paths for lv_font_conv
+  lv_font_conv --no-prefilter --bpp 4 --size "${size}" \
+               --font "../${latin_ttf}" -r "${ASCII},${DEGREE},${BULLET},${COMPARE},${LATIN1}" \
+               --format lvgl -o "lv_font.inc" --force-fast-kern-format --no-compress
+  compress_font "${dir}/lv_font_${name}_${sfx}" ""
 }
 
 function make_en_font_lz4() {
@@ -185,12 +205,11 @@ function make_en_font_no_sym() {
 
 function make_font() {
   local name=$1
-  local latin_ttf=$2
-  local ttf=$3
-  local size=$4
-  local sfx=$5
-  local dir=$6
-  local chars=$7
+  local ttf=$2
+  local size=$3
+  local sfx=$4
+  local dir=$5
+  local chars=$6
 
   echo "Creating font: ${name}_${sfx} (size: ${size})"
   
@@ -202,13 +221,12 @@ function make_font() {
 
 function make_font_lz4() {
   local name=$1
-  local latin_ttf=$2
-  local ttf=$3
-  local size=$4
-  local sfx=$5
-  local dir=$6
-  local chars=$7
-  local no_kern=$8
+  local ttf=$2
+  local size=$3
+  local sfx=$4
+  local dir=$5
+  local chars=$6
+  local no_kern=$7
 
   echo "Creating compressed font: ${name}_${sfx} (size: ${size})"
   
@@ -228,7 +246,7 @@ function make_en_font_set() {
   make_en_font_lz4 "${name}" "${LATIN_FONT}" 9 "XXS" "std"
   make_en_font_lz4 "${name}" "${LATIN_FONT}" 13 "XS" "std"
   make_en_font "${name}" "${LATIN_FONT}" 16 "STD" "std"
-  make_en_font_lz4 "${name}_bold" "${LATIN_FONT_BOLD}" 16 "STD" "std"
+  make_en_bold_font_lz4 "${name}_bold" "${LATIN_FONT_BOLD}" 16 "STD" "std"
   make_en_font_w_extra_sym "${name}" "${LATIN_FONT}" 24 "L" "std"
   make_en_font_no_sym "${name}_bold" "${LATIN_FONT_BOLD}" 32 "XL" "std"
 
@@ -236,7 +254,7 @@ function make_en_font_set() {
   make_en_font_lz4 "${name}" "${LATIN_FONT}" 8 "XXS" "sml"
   make_en_font_lz4 "${name}" "${LATIN_FONT}" 10 "XS" "sml"
   make_en_font "${name}" "${LATIN_FONT}" 13 "STD" "sml"
-  make_en_font_lz4 "${name}_bold" "${LATIN_FONT_BOLD}" 13 "STD" "sml"
+  make_en_bold_font_lz4 "${name}_bold" "${LATIN_FONT_BOLD}" 13 "STD" "sml"
   make_en_font_w_extra_sym "${name}" "${LATIN_FONT}" 19 "L" "sml"
   make_en_font_no_sym "${name}_bold" "${LATIN_FONT_BOLD}" 25 "XL" "sml"
 
@@ -244,7 +262,7 @@ function make_en_font_set() {
   make_en_font_lz4 "${name}" "${LATIN_FONT}" 12 "XXS" "lrg"
   make_en_font_lz4 "${name}" "${LATIN_FONT}" 18 "XS" "lrg"
   make_en_font "${name}" "${LATIN_FONT}" 22 "STD" "lrg"
-  make_en_font_lz4 "${name}_bold" "${LATIN_FONT_BOLD}" 22 "STD" "lrg"
+  make_en_bold_font_lz4 "${name}_bold" "${LATIN_FONT_BOLD}" 22 "STD" "lrg"
   make_en_font_w_extra_sym "${name}" "${LATIN_FONT}" 33 "L" "lrg"
   make_en_font_no_sym "${name}_bold" "${LATIN_FONT_BOLD}" 44 "XL" "lrg"
 }
@@ -264,28 +282,28 @@ function make_font_set() {
   echo "Creating font set for: ${name}"
 
   # Standard LCD fonts (480x272, 480x320, 320x480)
-  make_font_lz4 "${name}" "${LATIN_FONT}" "${ttf_normal}" 9 "XXS" "std" "${chars}" "${no_kern}"
-  make_font_lz4 "${name}" "${LATIN_FONT}" "${ttf_normal}" 13 "XS" "std" "${chars}" "${no_kern}"
-  make_font "${name}" "${LATIN_FONT}" "${ttf_normal}" 16 "STD" "std" "${chars}"
-  make_font_lz4 "${name}_bold" "${LATIN_FONT_BOLD}" "${ttf_bold}" 16 "STD" "std" "${chars}" "${no_kern}"
-  make_font_lz4 "${name}" "${LATIN_FONT}" "${ttf_normal}" 24 "L" "std" "${chars}" "${no_kern}"
-  make_font_lz4 "${name}_bold" "${LATIN_FONT_BOLD}" "${ttf_bold}" 32 "XL" "std" "${chars}" "${no_kern}"
+  make_font_lz4 "${name}" "${ttf_normal}" 9 "XXS" "std" "${chars}" "${no_kern}"
+  make_font_lz4 "${name}" "${ttf_normal}" 13 "XS" "std" "${chars}" "${no_kern}"
+  make_font "${name}" "${ttf_normal}" 16 "STD" "std" "${chars}"
+  make_font_lz4 "${name}_bold" "${ttf_bold}" 16 "STD" "std" "${chars}" "${no_kern}"
+  make_font_lz4 "${name}" "${ttf_normal}" 24 "L" "std" "${chars}" "${no_kern}"
+  make_font_lz4 "${name}_bold" "${ttf_bold}" 32 "XL" "std" "${chars}" "${no_kern}"
 
   # Small LCD fonts (320x240)
-  make_font_lz4 "${name}" "${LATIN_FONT}" "${ttf_normal}" 8 "XXS" "sml" "${chars}" "${no_kern}"
-  make_font_lz4 "${name}" "${LATIN_FONT}" "${ttf_normal}" 10 "XS" "sml" "${chars}" "${no_kern}"
-  make_font "${name}" "${LATIN_FONT}" "${ttf_normal}" 13 "STD" "sml" "${chars}"
-  make_font_lz4 "${name}_bold" "${LATIN_FONT_BOLD}" "${ttf_bold}" 13 "STD" "sml" "${chars}" "${no_kern}"
-  make_font_lz4 "${name}" "${LATIN_FONT}" "${ttf_normal}" 19 "L" "sml" "${chars}" "${no_kern}"
-  make_font_lz4 "${name}_bold" "${LATIN_FONT_BOLD}" "${ttf_bold}" 25 "XL" "sml" "${chars}" "${no_kern}"
+  make_font_lz4 "${name}" "${ttf_normal}" 8 "XXS" "sml" "${chars}" "${no_kern}"
+  make_font_lz4 "${name}" "${ttf_normal}" 10 "XS" "sml" "${chars}" "${no_kern}"
+  make_font "${name}" "${ttf_normal}" 13 "STD" "sml" "${chars}"
+  make_font_lz4 "${name}_bold" "${ttf_bold}" 13 "STD" "sml" "${chars}" "${no_kern}"
+  make_font_lz4 "${name}" "${ttf_normal}" 19 "L" "sml" "${chars}" "${no_kern}"
+  make_font_lz4 "${name}_bold" "${ttf_bold}" 25 "XL" "sml" "${chars}" "${no_kern}"
 
   # Large LCD fonts (800x480)
-  make_font_lz4 "${name}" "${LATIN_FONT}" "${ttf_normal}" 12 "XXS" "lrg" "${chars}" "${no_kern}"
-  make_font_lz4 "${name}" "${LATIN_FONT}" "${ttf_normal}" 18 "XS" "lrg" "${chars}" "${no_kern}"
-  make_font "${name}" "${LATIN_FONT}" "${ttf_normal}" 22 "STD" "lrg" "${chars}"
-  make_font_lz4 "${name}_bold" "${LATIN_FONT_BOLD}" "${ttf_bold}" 22 "STD" "lrg" "${chars}" "${no_kern}"
-  make_font_lz4 "${name}" "${LATIN_FONT}" "${ttf_normal}" 33 "L" "lrg" "${chars}" "${no_kern}"
-  make_font_lz4 "${name}_bold" "${LATIN_FONT_BOLD}" "${ttf_bold}" 44 "XL" "lrg" "${chars}" "${no_kern}"
+  make_font_lz4 "${name}" "${ttf_normal}" 12 "XXS" "lrg" "${chars}" "${no_kern}"
+  make_font_lz4 "${name}" "${ttf_normal}" 18 "XS" "lrg" "${chars}" "${no_kern}"
+  make_font "${name}" "${ttf_normal}" 22 "STD" "lrg" "${chars}"
+  make_font_lz4 "${name}_bold" "${ttf_bold}" 22 "STD" "lrg" "${chars}" "${no_kern}"
+  make_font_lz4 "${name}" "${ttf_normal}" 33 "L" "lrg" "${chars}" "${no_kern}"
+  make_font_lz4 "${name}_bold" "${ttf_bold}" 44 "XL" "lrg" "${chars}" "${no_kern}"
 }
 
 # Main execution starts here
@@ -323,6 +341,7 @@ main() {
     make_font_set "tw" "Noto/NotoSansCJKsc-Regular.otf" "Noto/NotoSansCJKsc-Bold.otf" "${TW_SYMBOLS}" "-DNO_KERN"
     make_font_set "cn" "Noto/NotoSansCJKsc-Regular.otf" "Noto/NotoSansCJKsc-Bold.otf" "${CN_SYMBOLS}" "-DNO_KERN"
     make_font_set "jp" "Noto/NotoSansCJKsc-Regular.otf" "Noto/NotoSansCJKsc-Bold.otf" "${JP_SYMBOLS}" ""
+    make_font_set "ar" "Noto/NotoSansArabic-Regular.ttf" "Noto/NotoSansArabic-Bold.ttf" "${AR_SYMBOLS}" "-DNO_KERN"
     make_font_set "he" "Arimo/Arimo-Regular.ttf" "Arimo/Arimo-Bold.ttf" "${HE_SYMBOLS}" "-DNO_KERN"
     make_font_set "ru" "Arimo/Arimo-Regular.ttf" "Arimo/Arimo-Bold.ttf" "${RU_SYMBOLS}" ""
     make_font_set "ua" "Arimo/Arimo-Regular.ttf" "Arimo/Arimo-Bold.ttf" "${UA_SYMBOLS}" ""

@@ -200,28 +200,6 @@ void ModuleState::readModuleSettings(ModuleSettings* destination)
   mode = MODULE_MODE_MODULE_SETTINGS;
 }
 
-void ModuleState::writeModuleSettings(ModuleSettings* source)
-{
-  moduleSettings = source;
-  moduleSettings->state = PXX2_SETTINGS_WRITE;
-  moduleSettings->timeout = 0;
-  mode = MODULE_MODE_MODULE_SETTINGS;
-}
-
-void ModuleState::readReceiverSettings(ReceiverSettings* destination)
-{
-  receiverSettings = destination;
-  receiverSettings->state = PXX2_SETTINGS_READ;
-  mode = MODULE_MODE_RECEIVER_SETTINGS;
-}
-
-void ModuleState::writeReceiverSettings(ReceiverSettings* source)
-{
-  receiverSettings = source;
-  receiverSettings->state = PXX2_SETTINGS_WRITE;
-  receiverSettings->timeout = 0;
-  mode = MODULE_MODE_RECEIVER_SETTINGS;
-}
 #endif
 
 void getModuleStatusString(uint8_t moduleIdx, char * statusText)
@@ -502,7 +480,7 @@ static void pulsesEnableModule(uint8_t module, uint8_t protocol)
       break;
 #endif
 
-#if defined(DSM2)
+#if defined(DSMP)
     case PROTOCOL_CHANNELS_DSMP:
       _init_module(module, &DSMPDriver);
       break;

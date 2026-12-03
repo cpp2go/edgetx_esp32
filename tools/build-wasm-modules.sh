@@ -10,6 +10,13 @@ if [[ -z ${SRCDIR} ]]; then
   SRCDIR="$(pwd)"
 fi
 
+# Make SRCDIR absolute, as it is also used from within other directories
+# (e.g. the WASI SDK fetch project below)
+if ! SRCDIR="$(cd "${SRCDIR}" && pwd)"; then
+  echo "❌ Source directory not found: $1"
+  exit 1
+fi
+
 if [[ -z ${OUTDIR} ]]; then
   OUTDIR="$(pwd)/output"
 fi
@@ -26,7 +33,7 @@ else
   COMMON_OPTIONS="-DCMAKE_RULE_MESSAGES=OFF"
 fi
 
-COMMON_OPTIONS+=" -DCMAKE_BUILD_TYPE=Release -DCMAKE_MESSAGE_LOG_LEVEL=WARNING -Wno-dev"
+COMMON_OPTIONS+=" -DCMAKE_BUILD_TYPE=Release -DCMAKE_MESSAGE_LOG_LEVEL=WARNING ${CMAKE_NO_AUTHOR_WARNINGS}"
 COMMON_OPTIONS+=" -DEdgeTX_SUPERBUILD:BOOL=0 -DNATIVE_BUILD:BOOL=1"
 
 # Generate EDGETX_VERSION_SUFFIX if not already set
@@ -47,9 +54,7 @@ if [[ -z ${EDGETX_VERSION_SUFFIX} ]]; then
   fi
 fi
 
-if [[ -n "$GITHUB_ACTIONS" ]]; then
-  MAX_JOBS=${MAX_JOBS:-3}
-fi
+determine_max_jobs
 
 BUILD_DIR="build/wasm"
 
@@ -221,15 +226,15 @@ else
     declare -a plugins=(
         # monochrome
         boxer bumblebee commando8
-        gx12 mt12 pocket t12max
+        gx12 mt12 n14 pocket t12max
         t14 t20 t20v2 tpros tprov2
         tx12mk2 zorro v14 v14lcd
         x7access x9dp2019 x9e
         # colour
-        c14 el18 nb4p nv14 st16 pa01
+        c14 el18 h17 nb4p nv14 st16 pa01
         pl18 pl18ev pl18u
-        t15 t15pro t16 t18 t22
-        tx15 gx15 tx16s tx16smk3 f16 v12 v16
+        t15 t15pro t15h7 t16 t18 t18h7 t22
+        tx15 gx15 gx10 tx16s tx16smk3 f16 v12 v15 v16
         x10 x10express x12s
     )
 fi

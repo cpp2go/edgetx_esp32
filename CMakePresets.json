@@ -47,6 +47,12 @@
     },
 
     {
+      "name": "n14",
+      "displayName": "BETAFPV NexRadio 14",
+      "inherits": "firmware",
+      "cacheVariables": { "PCB": "N14" }
+    },
+    {
       "name": "f16",
       "displayName": "Fatfish F16",
       "inherits": "firmware",
@@ -176,6 +182,12 @@
       "cacheVariables": { "PCB": "X7", "PCBREV": "V14LCD" }
     },
     {
+      "name": "v15",
+      "displayName": "HelloRadioSky V15",
+      "inherits": "firmware",
+      "cacheVariables": { "PCB": "V15" }
+    },
+    {
       "name": "v16",
       "displayName": "HelloRadioSky V16",
       "inherits": "firmware",
@@ -281,6 +293,12 @@
       "cacheVariables": { "PCB": "X7", "PCBREV": "BOXER" }
     },
     {
+      "name": "gx10",
+      "displayName": "RadioMaster GX10",
+      "inherits": "firmware",
+      "cacheVariables": { "PCB": "GX10" }
+    },
+    {
       "name": "gx12",
       "displayName": "RadioMaster GX12",
       "inherits": "firmware",
@@ -339,6 +357,12 @@
       "displayName": "RadioMaster Zorro",
       "inherits": "firmware",
       "cacheVariables": { "PCB": "X7", "PCBREV": "ZORRO" }
+    },
+    {
+      "name": "h17",
+      "displayName": "Senduwing H17",
+      "inherits": "firmware",
+      "cacheVariables": { "PCB": "H17" }
     }
   ],
   "buildPresets": [

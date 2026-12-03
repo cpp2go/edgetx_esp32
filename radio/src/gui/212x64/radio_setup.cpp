@@ -49,6 +49,12 @@ int8_t slider_5pos(coord_t y, int8_t value, event_t event, uint8_t attr, const c
   #define CASE_HAS_BACKLIGHT_COLOR(x)
 #endif
 
+#if defined(USB_CHARGE_CONTROL)
+  #define CASE_USB_CHARGE_CONTROL(x) x,
+#else
+  #define CASE_USB_CHARGE_CONTROL(x)
+#endif
+
 enum MenuRadioSetupItems {
   CASE_RTCLOCK(ITEM_RADIO_SETUP_DATE)
   CASE_RTCLOCK(ITEM_RADIO_SETUP_TIME)
@@ -115,6 +121,8 @@ enum MenuRadioSetupItems {
   IF_FAI_CHOICE(ITEM_RADIO_SETUP_FAI)
   ITEM_RADIO_SETUP_SWITCHES_DELAY,
   ITEM_RADIO_SETUP_USB_MODE,
+  ITEM_RADIO_SETUP_USB_MODE_OVERRIDE,
+  CASE_USB_CHARGE_CONTROL(ITEM_RADIO_SETUP_USB_CHARGE)
   ITEM_RADIO_SETUP_RX_CHANNEL_ORD,
   CASE_ROTARY_ENCODER(ITEM_RADIO_SETUP_ROTARY_ENC_MODE)
   ITEM_RADIO_SETUP_STICK_MODE_LABELS,
@@ -146,6 +154,7 @@ static struct RadioSetupExpandState expandState;
 static uint8_t SOUND_ROW(uint8_t value) { return expandState.sound ? value : HIDDEN_ROW; }
 static uint8_t SOUND_WARNING_ROW(uint8_t value) { return expandState.sound && isFunctionActive(FUNCTION_VOLUME) ? value : HIDDEN_ROW; }
 static uint8_t BACKLIGHT_WARNING_ROW(uint8_t value) { return isFunctionActive(FUNCTION_BACKLIGHT) ? value : HIDDEN_ROW; }
+static uint8_t USB_MODE_OVERRIDE_ROW(uint8_t value) { return g_model.usbMode != USBMODE_GLOBAL ? value : HIDDEN_ROW; }
 
 static uint8_t ALARMS_ROW(uint8_t value) { return expandState.alarms ? value : HIDDEN_ROW; }
 
@@ -166,8 +175,12 @@ uint8_t viewOptCheckBox(coord_t y, const char* title, uint8_t value, uint8_t att
 void menuRadioSetup(event_t event)
 {
 #if defined(RTCLOCK)
-  struct gtm t;
-  gettime(&t);
+  static struct gtm t;
+  struct gtm ct;
+  gettime(&ct);
+
+  if (event == EVT_ENTRY)
+    t = ct;
 
   if ((menuVerticalPosition==ITEM_RADIO_SETUP_DATE || menuVerticalPosition==ITEM_RADIO_SETUP_TIME) &&
       (s_editMode>0) &&
@@ -259,6 +272,8 @@ void menuRadioSetup(event_t event)
     IF_FAI_CHOICE(0)
     0, // switches delay
     0, // USB mode
+    USB_MODE_OVERRIDE_ROW(LABEL(0)), // model USB mode override
+    CASE_USB_CHARGE_CONTROL(0) // Charge while radio on
     0, // RX channels order
     CASE_ROTARY_ENCODER(0)  // Invert rotary encoder
     LABEL(TX_MODE),
@@ -313,10 +328,12 @@ void menuRadioSetup(event_t event)
             case 0:
               lcdDrawNumber(RADIO_SETUP_DATE_COLUMN, y, t.tm_year+TM_YEAR_BASE, rowattr|RIGHT);
               if (rowattr && s_editMode>0) t.tm_year = checkIncDec(event, t.tm_year, 123, 137, 0);
+              else t.tm_year = ct.tm_year;
               break;
             case 1:
               lcdDrawNumber(RADIO_SETUP_DATE_COLUMN+3*FW-2, y, t.tm_mon+1, rowattr|LEADING0|RIGHT, 2);
               if (rowattr && s_editMode>0) t.tm_mon = checkIncDec(event, t.tm_mon, 0, 11, 0);
+              else t.tm_mon = ct.tm_mon;
               break;
             case 2:
             {
@@ -326,6 +343,7 @@ void menuRadioSetup(event_t event)
               dlim += dmon[t.tm_mon];
               lcdDrawNumber(RADIO_SETUP_DATE_COLUMN+6*FW-4, y, t.tm_mday, rowattr|LEADING0|RIGHT, 2);
               if (rowattr && s_editMode>0) t.tm_mday = checkIncDec(event, t.tm_mday, 1, dlim, 0);
+              else t.tm_mday = ct.tm_mday;
               break;
             }
           }
@@ -345,14 +363,17 @@ void menuRadioSetup(event_t event)
             case 0:
               lcdDrawNumber(RADIO_SETUP_TIME_COLUMN, y, t.tm_hour, rowattr|LEADING0|RIGHT, 2);
               if (rowattr && s_editMode>0) t.tm_hour = checkIncDec(event, t.tm_hour, 0, 23, 0);
+              else t.tm_hour = ct.tm_hour;
               break;
             case 1:
               lcdDrawNumber(RADIO_SETUP_TIME_COLUMN+3*FWNUM, y, t.tm_min, rowattr|LEADING0|RIGHT, 2);
               if (rowattr && s_editMode>0) t.tm_min = checkIncDec(event, t.tm_min, 0, 59, 0);
+              else t.tm_min = ct.tm_min;
               break;
             case 2:
               lcdDrawNumber(RADIO_SETUP_TIME_COLUMN+6*FWNUM, y, t.tm_sec, rowattr|LEADING0|RIGHT, 2);
               if (rowattr && s_editMode>0) t.tm_sec = checkIncDec(event, t.tm_sec, 0, 59, 0);
+              else t.tm_sec = ct.tm_sec;
               break;
           }
         }
@@ -779,6 +800,26 @@ void menuRadioSetup(event_t event)
       case ITEM_RADIO_SETUP_USB_MODE:
         g_eeGeneral.USBMode = editChoice(RADIO_SETUP_2ND_COLUMN, y, STR_USBMODE, STR_USBMODES, g_eeGeneral.USBMode, USB_UNSELECTED_MODE, USB_MAX_MODE, attr, event);
         break;
+
+      case ITEM_RADIO_SETUP_USB_MODE_OVERRIDE: {
+        std::string s(STR_MODEL);
+        s += " - ";
+        s += STR_MODEL_USBMODES[g_model.usbMode];
+        lcdDrawText(LCD_W - MENUS_SCROLLBAR_WIDTH, y, s.c_str(), RIGHT);
+      } break;
+
+#if defined(USB_CHARGE_CONTROL)
+      case ITEM_RADIO_SETUP_USB_CHARGE: {
+        uint8_t charge = !g_eeGeneral.usbChargeDisabled;
+        uint8_t newCharge = editCheckBox(charge, RADIO_SETUP_2ND_COLUMN, y, STR_USB_CHARGE, attr, event);
+        if (newCharge != charge) {
+          g_eeGeneral.usbChargeDisabled = !newCharge;
+          // take effect now, not only on the next plug
+          if (usbPlugged())
+            usbChargerEnableCharge(newCharge);
+        }
+      } break;
+#endif
 
       case ITEM_RADIO_SETUP_RX_CHANNEL_ORD:
         lcdDrawTextAlignedLeft(y, STR_DEF_CHAN_ORD); // RAET->AETR

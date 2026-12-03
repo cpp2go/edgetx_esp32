@@ -54,7 +54,10 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_STATIC
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdouble-promotion"
 #include "stb_image.h"
+#pragma GCC diagnostic pop
 
 #if defined(STBI_NO_STDIO)
   #error "STBI_NO_STDIO is defined"
@@ -91,10 +94,6 @@ static GimbalState stick_right = {{0.5f, 0.5f}, false};
 static const unsigned char _icon_png[] = {
 #include "icon.lbm"
 };
-#endif
-
-#if defined(ROTARY_ENCODER_NAVIGATION)
-extern volatile rotenc_t rotencValue;
 #endif
 
 int pots[MAX_POTS] = {0};
@@ -136,7 +135,7 @@ static bool handleKeyEvents(SDL_Event& event)
     case SDLK_UP:
 #if defined(ROTARY_ENCODER_NAVIGATION)
       if (event.type == SDL_KEYDOWN) {
-        rotencValue -= ROTARY_ENCODER_GRANULARITY;
+        simuRotaryEncoderEvent(-1);
       }
 #else
       if (keysGetSupported() & (1 << KEY_UP)) {
@@ -149,7 +148,7 @@ static bool handleKeyEvents(SDL_Event& event)
     case SDLK_DOWN:
 #if defined(ROTARY_ENCODER_NAVIGATION)
       if (event.type == SDL_KEYDOWN) {
-        rotencValue += ROTARY_ENCODER_GRANULARITY;
+        simuRotaryEncoderEvent(1);
       }
 #else
       if (keysGetSupported() & (1 << KEY_DOWN)) {
@@ -843,8 +842,8 @@ uint16_t simuGetAnalog(uint8_t idx)
   if (idx < max_sticks) {
     switch(idx) {
     case 0: return stick_left.pos.x * 4096;
-    case 1: return (1.0 - stick_left.pos.y) * 4096;
-    case 2: return (1.0 - stick_right.pos.y) * 4096;
+    case 1: return (1.0f - stick_left.pos.y) * 4096;
+    case 2: return (1.0f - stick_right.pos.y) * 4096;
     case 3: return stick_right.pos.x * 4096;
     }
   }

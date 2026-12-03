@@ -39,8 +39,6 @@ public:
   static StandaloneLuaWindow* instance();
   static void setup(bool useLvgl, int initFn, int runFn);
 
-  void deleteLater() override;
-
 #if defined(DEBUG_WINDOWS)
   std::string getName() const override { return "StandaloneLuaWindow"; }
 #endif
@@ -60,6 +58,8 @@ public:
 
   void showError(bool firstCall, const char* title, const char* msg);
 
+  lv_group_t* getLvglGroup() const override { return nullptr; }
+
   static LAYOUT_VAL_SCALED(POPUP_HEADER_HEIGHT, 30)
   static LAYOUT_SIZE_SCALED(POPUP_X, 50, 40)
   static LAYOUT_SIZE_SCALED(POPUP_Y, 70, 110)
@@ -72,7 +72,6 @@ protected:
   lv_obj_t* errorModal = nullptr;
   lv_obj_t* errorTitle = nullptr;
   lv_obj_t* errorMsg = nullptr;
-  bool hasError = false;
   bool useLvgl = false;
   int initFunction = LUA_REFNIL;
   int runFunction = LUA_REFNIL;

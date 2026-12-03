@@ -34,6 +34,10 @@
 #include "hal/adc_driver.h"
 #include "hal/audio_driver.h"
 
+#if defined(VOICE_CONTROL_SENSOR)
+#include "drivers/CI1302_voice_integration.h"
+#endif
+
 #if defined(COLORLCD)
 #include "radio_tools.h"
 #endif
@@ -71,48 +75,45 @@ static bool w_board(void* user, uint8_t* data, uint32_t bitoffs,
   return wf(opaque, FLAVOUR, sizeof(FLAVOUR)-1);
 }
 
-static uint32_t in_read_weight(const YamlNode* node, const char* val, uint8_t val_len)
+// Calculated sensor source: sensor as signed number, GVar as GVn / -GVn
+static uint32_t r_calcSource(const YamlNode* node, const char* val,
+                             uint8_t val_len)
 {
-  if ((strncmp(val, "GV", 2) == 0) || (strncmp(val, "-GV", 3) == 0)) {
-    bool neg = false;
-    int ofst = 2;
-    if (val[0] == '-') {
-      neg = true;
-      ofst = 3;
+  bool neg = (val_len > 0 && val[0] == '-');
+  const char* p = val + (neg ? 1 : 0);
+  uint8_t len = val_len - (neg ? 1 : 0);
+
+  if (len > 2 && p[0] == 'G' && p[1] == 'V') {
+    for (uint8_t i = 2; i < len; i++) {
+      if (p[i] < '0' || p[i] > '9') return 0;
     }
-    int32_t idx = yaml_str2int(val + ofst, val_len - ofst);
-    // Convert to range -MAX_GVARS .. MAX_GVARS - 1
-    if (neg)
-      idx = -idx;
-    else
-      idx = idx - 1;
-    return GV_VALUE_FROM_INDEX(idx);
+    int32_t n = yaml_str2uint(p + 2, len - 2);
+    if (n < 1 || n > MAX_GVARS) return 0;
+    return (uint32_t)calcSourceFromGVar(n - 1, neg);
   }
 
-  return (uint32_t)yaml_str2int(val, val_len);
+  int32_t v = yaml_str2int(val, val_len);
+  if (v < -MAX_TELEMETRY_SENSORS || v > MAX_TELEMETRY_SENSORS) return 0;
+  return (uint32_t)v;
 }
 
-bool in_write_weight(const YamlNode* node, uint32_t val, yaml_writer_func wf,
-                     void* opaque)
+static bool w_calcSource(const YamlNode* node, uint32_t val,
+                         yaml_writer_func wf, void* opaque)
 {
-  int32_t sval = yaml_to_signed(val, node->size);
+  int8_t source = (int8_t)yaml_to_signed(val, node->size);
 
-  if (GV_IS_GV_VALUE(sval)) {
+  if (calcSourceIsGVar(source)) {
     char s[8] = "";
     int ofst = 0;
-    int idx = GV_INDEX_FROM_VALUE(sval);
-    if (idx < 0) {
+    if (source < 0) {
       s[0] = '-';
       ofst = 1;
-      idx = -idx;
-    } else {
-      idx = idx + 1;
     }
-    strAppendStringWithIndex(s + ofst, "GV", idx);
+    strAppendStringWithIndex(s + ofst, "GV", calcSourceGVarIndex(source) + 1);
     return wf(opaque, s, strlen(s));
   }
 
-  char* s = yaml_signed2str(sval);
+  char* s = yaml_signed2str(source);
   return wf(opaque, s, strlen(s));
 }
 
@@ -291,6 +292,15 @@ static uint32_t r_mixSrcRaw(const YamlNode* node, const char* val, uint8_t val_l
       return MIXSRC_FIRST_TRIM + (val[1] - '1');
     }
 
+#if defined(VOICE_CONTROL_SENSOR)
+    {
+      uint32_t voiceSrc;
+      if (CI1302_voiceIntegrationMixSrcParseYaml(val, val_len, &voiceSrc)) {
+        return voiceSrc;
+      }
+    }
+#endif
+
     auto idx = analogLookupCanonicalIdx(ADC_INPUT_MAIN, val, val_len);
     if (idx >= 0) return idx + MIXSRC_FIRST_STICK;
 
@@ -407,6 +417,11 @@ static bool w_mixSrcRaw(const YamlNode* node, uint32_t val, yaml_writer_func wf,
           return false;
         str = closing_parenthesis;
     }
+#if defined(VOICE_CONTROL_SENSOR)
+    else if (CI1302_voiceIntegrationMixSrcWriteYaml(val, &str)) {
+      // handled
+    }
+#endif
     else if (val >= MIXSRC_FIRST_TIMER
              && val <= MIXSRC_LAST_TIMER) {
         if (!wf(opaque, "Tmr", 3)) return false;
@@ -453,15 +468,20 @@ static uint32_t r_mixSrcRawEx(const YamlNode* node, const char* val, uint8_t val
   return (uint32_t)rv;
 }
 
-static bool w_mixSrcRawExNoQuote(const YamlNode* node, uint32_t val, yaml_writer_func wf, void* opaque)
+static bool w_mixSrcRawSigned(const YamlNode* node, int32_t val, yaml_writer_func wf, void* opaque)
 {
-  // Check for negative 10 bit value. TODO: handle this better!
-  val &= 0x3FF;
-  if (val >= 512) {
+  if (val < 0) {
     if (!wf(opaque, "!", 1)) return false;
-    val = 1024 - val;
+    val = -val;
   }
   return w_mixSrcRaw(node, val, wf, opaque);
+}
+
+static bool w_mixSrcRawExNoQuote(const YamlNode* node, uint32_t val, yaml_writer_func wf, void* opaque)
+{
+  // Generated nodes pass the raw field bits, other callers a signed value
+  int32_t sval = node ? yaml_to_signed(val, node->size) : (int32_t)val;
+  return w_mixSrcRawSigned(node, sval, wf, opaque);
 }
 
 static bool w_mixSrcRawEx(const YamlNode* node, uint32_t val, yaml_writer_func wf, void* opaque)
@@ -471,19 +491,38 @@ static bool w_mixSrcRawEx(const YamlNode* node, uint32_t val, yaml_writer_func w
   return wf(opaque, "\"", 1);
 }
 
+// Legacy 1-based "GVn" / "-GVn" form
+static bool r_legacyGVarSrc(const char* val, uint8_t val_len, int16_t& src)
+{
+  bool neg = val_len > 0 && val[0] == '-';
+  if (neg) {
+    val++;
+    val_len--;
+  }
+  if (val_len < 3 || val[0] != 'G' || val[1] != 'V') return false;
+
+  src = yaml_str2int(val + 2, val_len - 2) - 1 + MIXSRC_FIRST_GVAR;
+  if (neg) src = -src;
+  return true;
+}
+
+static bool isYamlNumber(const char* val, uint8_t val_len)
+{
+  if (val_len > 1 && val[0] == '-') val++;
+  return val[0] >= '0' && val[0] <= '9';
+}
+
 static uint32_t r_sourceNumVal(const YamlNode* node, const char* val, uint8_t val_len)
 {
   SourceNumVal v;
+  int16_t src;
 
-  if (((val[0] == '-') && (val[1] >= '0' && val[1] <= '9')) || (val[0] >= '0' && val[0] <= '9')) {
+  if (isYamlNumber(val, val_len)) {
     v.isSource = 0;
     v.value = (uint32_t)yaml_str2int(val, val_len);
-  } else if ((val[0] == '-') && (val[1] == 'G')) {
+  } else if (r_legacyGVarSrc(val, val_len, src)) {
     v.isSource = 1;
-    v.value = -((val[3] - '0') + MIXSRC_FIRST_GVAR - 1);
-  } else if (val[0] == 'G') {
-    v.isSource = 1;
-    v.value = (val[2] - '0') + MIXSRC_FIRST_GVAR - 1;
+    v.value = src;
   } else {
     v.isSource = 1;
     v.value = r_mixSrcRawEx(node, val, val_len);
@@ -500,6 +539,41 @@ bool w_sourceNumVal(const YamlNode* node, uint32_t val, yaml_writer_func wf,
 
   if (v.isSource)
     return w_mixSrcRawEx(node, v.value, wf, opaque);
+
+  char* s = yaml_signed2str(v.value);
+  return wf(opaque, s, strlen(s));
+}
+
+static uint32_t r_limitNumVal(const YamlNode* node, const char* val, uint8_t val_len)
+{
+  LimitNumVal v;
+  int16_t src;
+
+  if (isYamlNumber(val, val_len)) {
+    v.isSource = 0;
+    v.value = (uint32_t)yaml_str2int(val, val_len);
+  } else if (r_legacyGVarSrc(val, val_len, src)) {
+    v.isSource = 1;
+    v.value = src;
+  } else {
+    v.isSource = 1;
+    v.value = r_mixSrcRawEx(node, val, val_len);
+  }
+
+  return v.rawValue;
+}
+
+bool w_limitNumVal(const YamlNode* node, uint32_t val, yaml_writer_func wf,
+                   void* opaque)
+{
+  LimitNumVal v;
+  v.rawValue = val;
+
+  if (v.isSource) {
+    if (!wf(opaque, "\"", 1)) return false;
+    if (!w_mixSrcRawSigned(node, v.value, wf, opaque)) return false;
+    return wf(opaque, "\"", 1);
+  }
 
   char* s = yaml_signed2str(v.value);
   return wf(opaque, s, strlen(s));
@@ -624,7 +698,8 @@ bool w_widget_name(void* user, uint8_t* data, uint32_t bitoffs,
 {
   auto zoneData = get_zoneData(user);
 
-  return wf(opaque, zoneData->widgetName.c_str(), zoneData->widgetName.size());
+  return yaml_output_string(zoneData->widgetName.c_str(),
+                            zoneData->widgetName.size(), wf, opaque);
 }
 
 static WidgetPersistentData* get_widgetData(void* user, uint16_t& option)
@@ -793,7 +868,8 @@ bool w_wov_string(void* user, uint8_t* data, uint32_t bitoffs,
   uint16_t option;
   auto widgetData = get_widgetData(user, option);
 
-  return wf(opaque, widgetData->getString(option).c_str(), widgetData->getString(option).size());
+  return yaml_output_string(widgetData->getString(option).c_str(),
+                            widgetData->getString(option).size(), wf, opaque, true);
 }
 
 void r_wov_unsigned(void* user, uint8_t* data, uint32_t bitoffs,
@@ -953,15 +1029,13 @@ bool w_keyShortcut(void* user, uint8_t* data, uint32_t bitoffs,
   QMPage pg = g_eeGeneral.getKeyShortcut(ev);
 
   const char* str = yaml_output_enum(pg, enum_QMPage);
-  if (!wf(opaque, str, strlen(str))) return false;
 
   if (pg == QM_APP) {
-    auto s = g_eeGeneral.getKeyToolName(ev);
-    if (!wf(opaque, ",", 1)) return false;
-    return wf(opaque, s.c_str(), s.size());
+    auto s = std::string(str) + "," + g_eeGeneral.getKeyToolName(ev);
+    return yaml_output_string(s.c_str(), s.size(), wf, opaque);
   }
 
-  return true;
+  return wf(opaque, str, strlen(str));
 }
 
 void r_qmFavorite(void* user, uint8_t* data, uint32_t bitoffs,
@@ -984,15 +1058,13 @@ bool w_qmFavorite(void* user, uint8_t* data, uint32_t bitoffs,
   QMPage pg = (QMPage)g_eeGeneral.qmFavorites[idx].shortcut;
 
   const char* str = yaml_output_enum(pg, enum_QMPage);
-  if (!wf(opaque, str, strlen(str))) return false;
 
   if (pg == QM_APP) {
-    auto s = g_eeGeneral.getFavoriteToolName(idx);
-    if (!wf(opaque, ",", 1)) return false;
-    return wf(opaque, s.c_str(), s.size());
+    auto s = std::string(str) + "," + g_eeGeneral.getFavoriteToolName(idx);
+    return yaml_output_string(s.c_str(), s.size(), wf, opaque);
   }
 
-  return true;
+  return wf(opaque, str, strlen(str));
 }
 #endif
 
@@ -1132,9 +1204,7 @@ static bool _write_analog_name(uint8_t type, void* user, uint8_t* data,
   uint16_t idx = tw->getElmts(1);
 
   const char* name = analogGetCustomLabel(type, idx);
-  if (!wf(opaque, "\"", 1)) return false;
-  if (!wf(opaque, name, strlen(name))) return false;
-  return wf(opaque, "\"", 1);
+  return yaml_output_string(name, strlen(name), wf, opaque);
 }
 
 static void r_stick_name(void* user, uint8_t* data, uint32_t bitoffs,
@@ -1395,6 +1465,11 @@ static uint32_t r_swtchSrc(const YamlNode* node, const char* val, uint8_t val_le
       ival += SWSRC_FIRST_SWITCH;
       
     }
+#if defined(VOICE_CONTROL_SENSOR)
+    else if (CI1302_voiceIntegrationSwitchSrcParseYaml(val, val_len, &ival)) {
+      // parsed
+    }
+#endif
     else if (val_len > 3
         && val[0] == '6'
         && val[1] == 'P'
@@ -1576,12 +1651,16 @@ static void r_swtchWarn(void* user, uint8_t* data, uint32_t bitoffs,
   //
   swarnstate_t swtchWarn = 0;
 
-  while (val_len--) {
+  // each entry is a pair: switch letter + state
+  for (; val_len >= 2; val_len -= 2) {
     signed swtch = switchLookupIdx(*(val++));
-    if (swtch < 0) break;
+    char c = *(val++);
+
+    // skip switches unknown on this radio (same as Companion)
+    if (swtch < 0) continue;
 
     swarnstate_t state = 0;
-    switch (*(val++)) {
+    switch (c) {
       case 'u':
         state = 1;
         break;
@@ -1596,8 +1675,8 @@ static void r_swtchWarn(void* user, uint8_t* data, uint32_t bitoffs,
         break;
     }
 
-    // 3 bits per switch
-    swtchWarn |= (state << (3 * swtch));
+    // 2 bits per switch, same layout as ModelData::switchWarning
+    swtchWarn = bfSet<swarnstate_t>(swtchWarn, state, swtch * 2, 2);
   }
   memcpy(data, &swtchWarn, sizeof(swtchWarn));
 
@@ -2347,7 +2426,7 @@ static void r_logicSw(void* user, uint8_t* data, uint32_t bitoffs,
 
 }
 
-static const struct YamlNode _ls_node_v1 = YAML_PADDING(10);
+static const struct YamlNode _ls_node_v1 = YAML_PADDING(11);
 static const struct YamlNode _ls_node_v2 = YAML_PADDING(16);
 
 static bool w_logicSw(void* user, uint8_t* data, uint32_t bitoffs,
@@ -2725,7 +2804,7 @@ static void r_cfs_name(void* user, uint8_t* data, uint32_t bitoffs,
                          const char* val, uint8_t val_len)
 {
   uint16_t idx = getIdx(user);
-  strAppend(g_model.customSwitches[idx].name, val, LEN_SWITCH_NAME);
+  copyToUnTerminated(g_model.customSwitches[idx].name, val);
 }
 
 static const struct YamlNode struct_cfsNameConfig[] = {
@@ -2879,4 +2958,89 @@ bool switchIsActive(void* user, uint8_t* data, uint32_t bitoffs)
 bool isAlwaysActive(void* user, uint8_t* data, uint32_t bitoffs)
 {
   return true;
+}
+
+// Handle User Data save / load
+
+bool userdata_is_active(void* user, uint8_t* data, uint32_t bitoffs)
+{
+  auto tw = reinterpret_cast<YamlTreeWalker*>(user);
+  return g_model.hasUserData(tw->getElmts());
+}
+
+// val_len wraps for a true length > 255, but val is always NUL-terminated
+// at its real end, so strlen(val) recovers the true length whenever it's
+// >= val_len. Only a true length > 255 with an embedded NUL can still
+// truncate - a pre-existing limit of the shared uint8_t val_len param.
+static size_t userdata_val_len(const char* val, uint8_t val_len)
+{
+  size_t real_len = strlen(val);
+  return real_len > val_len ? real_len : val_len;
+}
+
+void r_userdata_key(void* user, uint8_t* data, uint32_t bitoffs,
+                 const char* val, uint8_t val_len)
+{
+  auto tw = reinterpret_cast<YamlTreeWalker*>(user);
+  auto ud = g_model.getOrCreateUserData(tw->getElmts(1));
+  if (ud) ud->key.assign(val, userdata_val_len(val, val_len));
+}
+
+bool w_userdata_key(void* user, uint8_t* data, uint32_t bitoffs,
+                 yaml_writer_func wf, void* opaque)
+{
+  auto tw = reinterpret_cast<YamlTreeWalker*>(user);
+  auto ud = g_model.getUserData(tw->getElmts(1));
+  if (!ud) return false;
+  return yaml_output_string(ud->key.c_str(), ud->key.size(), wf, opaque, true);
+}
+
+const struct YamlIdStr enum_UDType[] = {
+  { UD_INT, "INT" },
+  { UD_FLOAT, "FLOAT" },
+  { UD_STRING, "STRING" },
+  { 0, NULL  }
+};
+
+void r_userdata_type(void* user, uint8_t* data, uint32_t bitoffs,
+                 const char* val, uint8_t val_len)
+{
+  auto tw = reinterpret_cast<YamlTreeWalker*>(user);
+  auto ud = g_model.getUserData(tw->getElmts(1));
+  if (ud) {
+    ud->type = (UDType)yaml_parse_enum(enum_UDType, val, val_len);
+  } else {
+    TRACE("Bad model YAML - userData 'type' defined before 'key'");
+  }
+}
+
+bool w_userdata_type(void* user, uint8_t* data, uint32_t bitoffs,
+                 yaml_writer_func wf, void* opaque)
+{
+  auto tw = reinterpret_cast<YamlTreeWalker*>(user);
+  auto ud = g_model.getUserData(tw->getElmts(1));
+  if (!ud) return false;
+  const char* s = yaml_output_enum(ud->type, enum_UDType);
+  return wf(opaque, s, strlen(s));
+}
+
+void r_userdata_value(void* user, uint8_t* data, uint32_t bitoffs,
+                 const char* val, uint8_t val_len)
+{
+  auto tw = reinterpret_cast<YamlTreeWalker*>(user);
+  auto ud = g_model.getUserData(tw->getElmts(1));
+  if (ud) {
+    ud->value.assign(val, userdata_val_len(val, val_len));
+  } else {
+    TRACE("Bad model YAML - userData 'value' defined before 'key'");
+  }
+}
+
+bool w_userdata_value(void* user, uint8_t* data, uint32_t bitoffs,
+                 yaml_writer_func wf, void* opaque)
+{
+  auto tw = reinterpret_cast<YamlTreeWalker*>(user);
+  auto ud = g_model.getUserData(tw->getElmts(1));
+  if (!ud) return false;
+  return yaml_output_string(ud->value.c_str(), ud->value.size(), wf, opaque, true);
 }

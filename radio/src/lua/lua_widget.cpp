@@ -35,6 +35,8 @@
 
 LuaScriptManager *luaScriptManager = nullptr;
 
+//-----------------------------------------------------------------------------
+
 #if defined(HARDWARE_TOUCH)
 uint32_t LuaEventHandler::downTime = 0;
 uint32_t LuaEventHandler::tapTime = 0;
@@ -228,13 +230,15 @@ void LuaWidget::redraw_cb(lv_event_t* e)
   }
 }
 
+//-----------------------------------------------------------------------------
+
 LuaWidget::LuaWidget(const WidgetFactory* factory, Window* parent,
                      const rect_t& rect, int screenNum, int zoneNum,
                      int zoneRectDataRef, int optionsDataRef,
                      int createFunctionRef, const std::string& path) :
     Widget(factory, parent, rect, screenNum, zoneNum),
     zoneRectDataRef(zoneRectDataRef), optionsDataRef(optionsDataRef),
-    errorMessage(nullptr)
+    errorMessage("")
 {
   // Push create function
   lua_rawgeti(lsWidgets, LUA_REGISTRYINDEX, createFunctionRef);
@@ -263,13 +267,10 @@ LuaWidget::LuaWidget(const WidgetFactory* factory, Window* parent,
     lv_obj_add_event_cb(lvobj, LuaWidget::redraw_cb, LV_EVENT_DRAW_MAIN,
                         nullptr);
   }
-}
 
-LuaWidget::~LuaWidget()
-{
-  luaL_unref(lsWidgets, LUA_REGISTRYINDEX, zoneRectDataRef);
-  if (errorMessage)
-    free(errorMessage);
+  onClosing([=]() {
+    luaL_unref(lsWidgets, LUA_REGISTRYINDEX, zoneRectDataRef);
+  });
 }
 
 void LuaWidget::onClicked()
@@ -306,8 +307,9 @@ void LuaWidget::foreground()
       PROTECT_LUA() {
         luaScriptManager = this;
         refresh(nullptr);
-        if (!errorMessage) {
-          if (!callRefs(lsWidgets)) {
+        if (!scriptDisabled) {
+          // callRefs reports its own errors; only add a fallback message
+          if (!callRefs(lsWidgets) && !scriptDisabled) {
             setErrorMessage("foreground calRefs error");
           }
         }
@@ -330,7 +332,7 @@ void LuaWidget::foreground()
 
 void LuaWidget::updateWithoutRefresh()
 {
-  if (lsWidgets == 0 || errorMessage || luaFactory()->updateFunction == LUA_REFNIL) return;
+  if (lsWidgets == 0 || scriptDisabled || luaFactory()->updateFunction == LUA_REFNIL) return;
 
   luaSetInstructionsLimit(lsWidgets, MAX_INSTRUCTIONS);
   lua_rawgeti(lsWidgets, LUA_REGISTRYINDEX, luaFactory()->updateFunction);
@@ -383,7 +385,7 @@ void LuaWidget::update()
       // Check widget is at least partially visible
       if (a.x2 >= 0 && a.x1 < LCD_W) {
         PROTECT_LUA() {
-          if (!callRefs(lsWidgets)) {
+          if (!callRefs(lsWidgets) && !scriptDisabled) {
             setErrorMessage("update callRefs error");
           }
         } else {
@@ -455,20 +457,16 @@ void LuaWidget::onFullscreen(bool enable)
 
 void LuaWidget::setErrorMessage(const char* funcName)
 {
-  constexpr int err_len = 255;
+  scriptDisabled = true;
 
+  // lua_tostring returns NULL when the top of the stack is not a string
   const char* lua_err = lua_tostring(lsWidgets, -1);
+  if (!lua_err) lua_err = "unknown error";
   TRACE("Error in widget %s %s function: %s", factory->getName(), funcName,
         lua_err);
   TRACE("Widget disabled");
 
-  if (!errorMessage)
-    errorMessage = (char*)malloc(err_len + 1);
-
-  if (errorMessage) {
-    snprintf(errorMessage, err_len, "ERROR in %s: %s", funcName, lua_err);
-    errorMessage[err_len] = '\0';
-  }
+  errorMessage = std::string("ERROR in ") + funcName + ": " + lua_err;
 }
 
 void LuaWidget::luaShowError()
@@ -476,16 +474,15 @@ void LuaWidget::luaShowError()
   setErrorMessage("widget");
 }
 
-const char* LuaWidget::getErrorMessage() const { return errorMessage; }
-
 void LuaWidget::refresh(BitmapBuffer* dc)
 {
-  if (lsWidgets == 0 || luaFactory()->refreshFunction == LUA_REFNIL) return;
+  if (lsWidgets == 0) return;
 
-  if (errorMessage) {
+  // Show errors even without a refresh function
+  if (scriptDisabled) {
     if (dc) {
       dc->drawTextLines(0, 0, fullscreen ? LCD_W : rect.w,
-                        fullscreen ? LCD_H : rect.h, errorMessage,
+                        fullscreen ? LCD_H : rect.h, errorMessage.c_str(),
                         FONT(XS) | COLOR_THEME_WARNING);
     } else {
       if (errorLabel == nullptr) {
@@ -497,10 +494,12 @@ void LuaWidget::refresh(BitmapBuffer* dc)
         etx_bg_color(errorLabel, COLOR_THEME_SECONDARY3_INDEX);
         etx_obj_add_style(errorLabel, styles->bg_opacity_75, LV_PART_MAIN);
       }
-      lv_label_set_text(errorLabel, errorMessage);
+      lv_label_set_text(errorLabel, errorMessage.c_str());
     }
     return;
   }
+
+  if (luaFactory()->refreshFunction == LUA_REFNIL) return;
 
   luaSetInstructionsLimit(lsWidgets, MAX_INSTRUCTIONS);
   lua_rawgeti(lsWidgets, LUA_REGISTRYINDEX, luaFactory()->refreshFunction);
@@ -540,7 +539,7 @@ void LuaWidget::refresh(BitmapBuffer* dc)
 
 void LuaWidget::background()
 {
-  if (lsWidgets == 0 || errorMessage) return;
+  if (lsWidgets == 0 || scriptDisabled) return;
 
   if (luaFactory()->backgroundFunction != LUA_REFNIL) {
     luaSetInstructionsLimit(lsWidgets, MAX_INSTRUCTIONS);
@@ -571,10 +570,7 @@ void LuaWidget::clear()
 
 bool LuaWidget::useLvglLayout() const { return luaFactory()->useLvglLayout(); }
 
-bool LuaWidget::isAppMode() const
-{
-  return ((WidgetsContainer*)parent)->isAppMode();
-}
+//-----------------------------------------------------------------------------
 
 void LuaScriptManager::saveLvglObjectRef(int ref)
 {
@@ -618,8 +614,7 @@ LuaScriptManager::~LuaScriptManager()
 {
   luaL_unref(lsWidgets, LUA_REGISTRYINDEX, luaScriptContextRef);
   if (luaInputTelemetryFifo != nullptr) {
-    deregisterTelemetryQueue(luaInputTelemetryFifo);
-    delete luaInputTelemetryFifo;
+    destroyTelemetryQueue(luaInputTelemetryFifo);
     luaInputTelemetryFifo = nullptr;
   }
 }

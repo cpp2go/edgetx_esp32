@@ -22,6 +22,7 @@
 #include "debug.h"
 #include "etx_lv_theme.h"
 #include "form.h"
+#include "keyboard_base.h"
 #include "keys.h"
 #include "pagegroup.h"
 #include "static.h"
@@ -46,6 +47,7 @@ class Layer
 
   static void push(Window* window);
   static void pop(Window* window);
+  static void resetGroup(Window* window);
 
   static Window* back();
   static Window* walk(std::function<bool(Window* w)> check);
@@ -112,6 +114,15 @@ Window* Layer::walk(std::function<bool(Window* w)> check)
   return nullptr;
 }
 
+void Layer::resetGroup(Window* window)
+{
+  for (auto layer = stack.crbegin(); layer != stack.crend(); layer++) {
+    if (layer->window == window) {
+      window->assignLvGroup(layer->group, true);
+    }
+  }
+}
+
 //-----------------------------------------------------------------------------
 
 std::list<Window *> Window::trash;
@@ -155,7 +166,7 @@ lv_obj_t *window_create(lv_obj_t *parent)
 
 void Window::window_event_cb(lv_event_t *e)
 {
-  Window *window = (Window *)lv_obj_get_user_data(lv_event_get_target(e));
+  Window *window = (Window *)lv_obj_get_user_data(lv_event_get_current_target(e));
   if (window)
     window->eventHandler(e);
 }
@@ -164,30 +175,40 @@ void Window::eventHandler(lv_event_t *e)
 {
   static bool _longPressed = false;
 
-  lv_obj_t *target = lv_event_get_target(e);
   lv_event_code_t code = lv_event_get_code(e);
 
   if (code == LV_EVENT_DELETE || deleted()) return;
 
-  if (customEventHandler(code)) return;
+  if (customEventHandler(code, e)) return;
 
   switch (code) {
     case LV_EVENT_SCROLL: {
+      lv_obj_t *target = lv_event_get_target(e);
       // exclude pointer based scrolling (only focus scrolling)
       if (!lv_obj_is_scrolling(target) && ((windowFlags & NO_FORCED_SCROLL) == 0)) {
         lv_point_t *p = (lv_point_t *)lv_event_get_param(e);
         lv_coord_t scroll_y = lv_obj_get_scroll_y(target);
         lv_coord_t scroll_bottom = lv_obj_get_scroll_bottom(target);
 
-        TRACE("SCROLL[x=%d;y=%d;top=%d;bottom=%d]", p->x, p->y, scroll_y,
-              scroll_bottom);
-
         // Force scroll to top or bottom when near either edge.
         // Only applies when using rotary encoder or keys.
-        if (scroll_y <= EdgeTxStyles::UI_ELEMENT_HEIGHT * 2 && p->y > 0) {
-          lv_obj_scroll_by(target, 0, scroll_y, LV_ANIM_OFF);
-        } else if (scroll_bottom <= EdgeTxStyles::UI_ELEMENT_HEIGHT * 2 && p->y < 0) {
-          lv_obj_scroll_by(target, 0, -scroll_bottom, LV_ANIM_OFF);
+        // Limit is 2 standard size labels with some extra padding
+        constexpr lv_coord_t NEAR_LIMIT =
+            (EdgeTxStyles::STD_FONT_HEIGHT + PAD_TINY * 2 + PAD_OUTLINE * 2) * 2 + PAD_MEDIUM * 2;
+
+        TRACE("SCROLL[x=%d;y=%d;top=%d;bottom=%d,limit=%d]", p->x, p->y, scroll_y,
+              scroll_bottom,NEAR_LIMIT);
+
+        lv_coord_t scroll_by = 0;
+        if (scroll_y > 0 && scroll_y <= NEAR_LIMIT && p->y > 0) {
+          scroll_by = scroll_y;
+        } else if (scroll_bottom > 0 && scroll_bottom <= NEAR_LIMIT && p->y < 0) {
+          scroll_by = -scroll_bottom;
+        }
+        if (scroll_by != 0) {
+          lv_obj_scroll_by(target, 0, scroll_by, LV_ANIM_OFF);
+          // Don't call scrollHandler until next update
+          return;
         }
       }
 
@@ -197,8 +218,11 @@ void Window::eventHandler(lv_event_t *e)
 
     } break;
     case LV_EVENT_CLICKED:
+      TRACE("CLICKED[%p] %d", this, _longPressed);
       if (!_longPressed) {
-        TRACE("CLICKED[%p]", this);
+        // Close keyboard when clicking outside edit / keyboard windows
+        if (!isEditWindow())
+          Keyboard::hideKeyboard();
         onClicked();
       }
       _longPressed = false;
@@ -214,8 +238,8 @@ void Window::eventHandler(lv_event_t *e)
       if (focusHandler) focusHandler(false);
       break;
     case LV_EVENT_LONG_PRESSED:
-      TRACE("LONG PRESS[%p]", this);
       _longPressed = onLongPress();
+      TRACE("LONG PRESS[%p] %d", this, _longPressed);
       break;
     default:
       break;
@@ -223,13 +247,6 @@ void Window::eventHandler(lv_event_t *e)
 }
 
 //-----------------------------------------------------------------------------
-
-// Constructor to allow lvobj to be created separately - used by NumberEdit and
-// TextEdit
-Window::Window(const rect_t &rect) : rect(rect), parent(nullptr)
-{
-  lvobj = nullptr;
-}
 
 Window::Window(Window *parent, const rect_t &rect, LvglCreate objConstruct) :
     rect(rect), parent(parent)
@@ -250,19 +267,6 @@ Window::Window(Window *parent, const rect_t &rect, LvglCreate objConstruct) :
 
   if (parent) {
     parent->addChild(this);
-  }
-}
-
-Window::~Window()
-{
-  TRACE_WINDOWS("Destroy %p %s", this, getWindowDebugString().c_str());
-
-  if (children.size() > 0) deleteChildren();
-
-  if (lvobj != nullptr) {
-    lv_obj_set_user_data(lvobj, nullptr);
-    lv_obj_del(lvobj);
-    lvobj = nullptr;
   }
 }
 
@@ -341,11 +345,9 @@ void Window::assignLvGroup(lv_group_t* g, bool setDefault)
   }
 }
 
-Window *Window::getFullScreenWindow()
+void Window::resetGroup()
 {
-  if (width() == LCD_W && height() == LCD_H) return this;
-  if (parent) return parent->getFullScreenWindow();
-  return nullptr;
+  Layer::resetGroup(this);
 }
 
 void Window::setWindowFlag(WindowFlags flag)
@@ -370,9 +372,9 @@ void Window::clearTextFlag(LcdFlags flag) { textFlags &= ~flag; }
 
 void Window::attach(Window *newParent)
 {
-  if (parent) detach();
-  parent = newParent;
+  detach();
   if (newParent) {
+    parent = newParent;
     newParent->addChild(this);
   }
 }
@@ -385,27 +387,45 @@ void Window::detach()
   }
 }
 
-void Window::deleteLater()
+void Window::onClosing(CloseHandler h)
 {
-  if (_deleted) return;
-  _deleted = true;
+  closeHandlers.push_back(std::move(h));
+}
 
-  TRACE_WINDOWS("Delete %p %s", this, getWindowDebugString().c_str());
+// Close the window, and all its children.
+// Remove from LVGL and save the window pointer for later destruction.
+void Window::closeWindow()
+{
+  TRACE_WINDOWS("Close %p %s %s", this, getWindowDebugString().c_str(), deleted() ? "DELETED" : "");
+  if (!deleted()) {
+    _deleted = true;
 
-  detach();
-  deleteChildren();
+    // Recursively delete child objects
+    deleteChildren();
 
-  popLayer();
+    // Remove from parent
+    detach();
 
-  if (closeHandler)
-    closeHandler();
+    // Remove layer (if needed) before calling handlers, so any windows
+    // created by a handler are added to the restored lv_group
+    popLayer();
 
-  Window::trash.push_back(this);
+    // Call onClosing handler functions (reverse order of creation)
+    for (auto it = closeHandlers.rbegin(); it != closeHandlers.rend(); ++it) {
+      (*it)();
+    }
+    closeHandlers.clear();
 
-  if (lvobj != nullptr) {
-    auto obj = lvobj;
-    lvobj = nullptr;
-    lv_obj_del(obj);
+    // Save for destructor call
+    trash.push_back(this);
+
+    // Remove from LVGL
+    if (lvobj != nullptr) {
+      auto obj = lvobj;
+      lvobj = nullptr;
+      lv_obj_set_user_data(obj, nullptr);
+      lv_obj_del(obj);
+    }
   }
 }
 
@@ -421,7 +441,7 @@ void Window::clear()
 void Window::deleteChildren()
 {
   while (!children.empty())
-    children.back()->deleteLater();
+    children.back()->closeWindow();
 }
 
 bool Window::hasFocus() const
@@ -516,7 +536,7 @@ FormLine *Window::newLine(FlexGridLayout &layout)
 
 void Window::show(bool visible)
 {
-  if (!_deleted && lvobj) {
+  if (!deleted() && lvobj) {
     if (lv_obj_has_flag(lvobj, LV_OBJ_FLAG_HIDDEN) == visible) {
       if (visible)
         lv_obj_clear_flag(lvobj, LV_OBJ_FLAG_HIDDEN);
@@ -528,7 +548,7 @@ void Window::show(bool visible)
 
 bool Window::isVisible()
 {
-  return !_deleted && lvobj && !lv_obj_has_flag(lvobj, LV_OBJ_FLAG_HIDDEN);
+  return !deleted() && lvobj && !lv_obj_has_flag(lvobj, LV_OBJ_FLAG_HIDDEN);
 }
 
 bool Window::isOnScreen()
@@ -542,12 +562,24 @@ bool Window::isOnScreen()
 
 void Window::enable(bool enabled)
 {
-  if (!_deleted && lvobj) {
+  if (!deleted() && lvobj) {
     if (lv_obj_has_state(lvobj, LV_STATE_DISABLED) == enabled) {
       if (enabled)
         lv_obj_clear_state(lvobj, LV_STATE_DISABLED);
       else
         lv_obj_add_state(lvobj, LV_STATE_DISABLED);
+    }
+  }
+}
+
+void Window::warning(bool state)
+{
+  if (!deleted() && lvobj) {
+    if (lv_obj_has_state(lvobj, ETX_STATE_WARNING) != state) {
+      if (!state)
+        lv_obj_clear_state(lvobj, ETX_STATE_WARNING);
+      else
+        lv_obj_add_state(lvobj, ETX_STATE_WARNING);
     }
   }
 }
@@ -636,7 +668,7 @@ NavWindow::NavWindow(Window *parent, const rect_t &rect,
                      LvglCreate objConstruct) :
     Window(parent, rect, objConstruct)
 {
-  setWindowFlag(OPAQUE);
+  setWindowFlag(OPAQUE | IS_NAV_WINDOW);
 }
 
 #if defined(HARDWARE_KEYS)
@@ -664,7 +696,10 @@ class SetupTextButton : public TextButton
       if (entry.isActive) check(entry.isActive());
       if (entry.enabled) show(entry.enabled());
     });
-    setWrap();
+
+    lv_obj_set_width(label, lv_pct(100));
+    etx_obj_add_style(label, styles->text_align_center, LV_PART_MAIN);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
   }
 
  protected:

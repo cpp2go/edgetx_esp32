@@ -50,7 +50,6 @@ char* getVersion(char* str, PXX2Version version)
 
 static const lv_coord_t col_dsc[] = {LV_GRID_FR(1), LV_GRID_FR(2),
                                      LV_GRID_TEMPLATE_LAST};
-static const lv_coord_t row_dsc[] = {LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST};
 
 class VersionDialog : public BaseDialog
 {
@@ -99,7 +98,7 @@ class VersionDialog : public BaseDialog
 #endif
 
     // define grid layout
-    FlexGridLayout grid(col_dsc, row_dsc);
+    FlexGridLayout grid(col_dsc);
 
     auto g = lv_group_get_default();
     lv_group_set_editing(g, true);
@@ -274,11 +273,10 @@ class VersionDialog : public BaseDialog
             rx_ver += "\n";
           }
 
-          // Receiver model
-          uint8_t modelId = reusableBuffer.hardwareAndSettings.modules[module]
-                                .receivers[receiver]
-                                .information.modelID;
-          rx_n += getPXX2ReceiverName(modelId);
+          // Receiver name, as bound in the model
+          const char* rxName =
+              g_model.moduleData[module].pxx2.receiverName[receiver];
+          rx_n.append(rxName, strnlen(rxName, PXX2_LEN_RX_NAME));
 
           // Receiver version
           rx_ver +=
@@ -334,11 +332,7 @@ class VersionDialog : public BaseDialog
 #endif
 };
 
-#if VERSION_MAJOR == 2 && LCD_H == 272
-const std::string copyright_str = "(C) " BUILD_YEAR " EdgeTX";
-#else
 const std::string copyright_str = "Copyright (C) " BUILD_YEAR " EdgeTX";
-#endif
 const std::string edgetx_url = "https://edgetx.org";
 
 RadioVersionPage::RadioVersionPage(const PageDef& pageDef) :
@@ -347,8 +341,14 @@ RadioVersionPage::RadioVersionPage(const PageDef& pageDef) :
 }
 
 #if defined(PCBPL18)
+#if defined(SIMU)
+// placeholders so the simulator shows the same lines as the radio
+static const char* boardLcdType = "Simulator";
+static const char* boardTouchType = "Simulator";
+#else
 extern const char* boardLcdType;
 extern const char* boardTouchType;
+#endif
 #endif
 
 void RadioVersionPage::build(Window* window)
@@ -384,10 +384,21 @@ void RadioVersionPage::build(Window* window)
 
   new QRCode(qrBox, (qw - QR_SZ) / 2, qh - QR_SZ - PAD_MEDIUM, QR_SZ, edgetx_url);
 
+  // Version text in its own scrolling area above a fixed button, so the
+  // button can't cover the text when it doesn't fit (e.g. PL18 family on
+  // portrait LCD) and stays visible when the text is scrolled.
   auto infoBox = new Window(window, {ix, iy, iw, ih});
   infoBox->padAll(PAD_SMALL);
   infoBox->padLeft(PAD_LARGE);
   infoBox->padRight(PAD_LARGE);
+  infoBox->padBottom(PAD_LARGE);
+  infoBox->setFlexLayout(LV_FLEX_FLOW_COLUMN, PAD_SMALL, iw, ih);
+  infoBox->setWindowFlag(NO_SCROLL);
+
+  auto textBox = new Window(infoBox, {0, 0, LV_PCT(100), 0});
+  textBox->padAll(PAD_ZERO);
+  lv_obj_set_flex_grow(textBox->getLvObj(), 1);
+  etx_scrollbar(textBox->getLvObj());
 
   std::string nl("\n");
   std::string version;
@@ -409,7 +420,7 @@ void RadioVersionPage::build(Window* window)
   version += '0' + hardwareOptions.pcbrev;
 #endif
 
-#if defined(PCBPL18) && !defined(SIMU)
+#if defined(PCBPL18)
   version += nl;
   version += "LCD: ";
   version += boardLcdType;
@@ -418,10 +429,10 @@ void RadioVersionPage::build(Window* window)
   version += boardTouchType;
 #endif
 
-  new StaticText(infoBox, {0, 0, LV_PCT(100), LV_SIZE_CONTENT}, version);
+  new StaticText(textBox, {0, 0, LV_PCT(100), LV_SIZE_CONTENT}, version);
 
   // Module and receivers versions
-  new TextButton(infoBox, {0, ih - EdgeTxStyles::UI_ELEMENT_HEIGHT - PAD_LARGE - PAD_SMALL, LV_PCT(100), 0},
+  new TextButton(infoBox, {0, 0, LV_PCT(100), 0},
                   STR_MODULES_RX_VERSION, [=]() {
                     new VersionDialog();
                     return 0;

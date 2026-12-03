@@ -98,6 +98,20 @@ FlexType = StrEnum(
 )
 
 
+INV_POT = 1
+INV_SLIDER = 2
+
+InversionType = Union[bool, Literal["pot", "slider"]]
+
+
+def _inversion_mask(inverted):
+    if inverted == "pot":
+        return INV_POT
+    if inverted == "slider":
+        return INV_SLIDER
+    return (INV_POT | INV_SLIDER) if inverted else 0
+
+
 class StickInput(BaseModel):
     name: StickEnum
     type: Literal["STICK"]
@@ -108,6 +122,10 @@ class StickInput(BaseModel):
     inverted: Optional[bool] = False
     pwm_channel: Optional[int] = None
 
+    @property
+    def inversion(self) -> int:
+        return _inversion_mask(self.inverted)
+
 
 class FlexInput(BaseModel):
     name: FlexInputEnum
@@ -116,10 +134,14 @@ class FlexInput(BaseModel):
     gpio: Optional[str] = None
     pin: Optional[str] = None
     channel: Optional[Union[str, int]] = None
-    inverted: Optional[bool] = False
+    inverted: Optional[InversionType] = False
     default: Optional[FlexType] = None
     label: Optional[str] = None
     short_label: Optional[str] = None
+
+    @property
+    def inversion(self) -> int:
+        return _inversion_mask(self.inverted)
 
 
 class SwitchInput(BaseModel):
@@ -130,6 +152,10 @@ class SwitchInput(BaseModel):
     pin: Optional[str] = None
     channel: Optional[Union[str, int]] = None
     inverted: Optional[bool] = False
+
+    @property
+    def inversion(self) -> int:
+        return _inversion_mask(self.inverted)
 
 
 class RawInput(BaseModel):
@@ -164,6 +190,24 @@ class LuxInput(BaseModel):
     gpio: Optional[str] = None
     pin: Optional[str] = None
     channel: Optional[Union[str, int]] = None
+
+class Hardware(BaseModel):
+    # Optional: not every target is STM32 based (e.g. the ESP32 OpenX1), and
+    # no template consumes these fields.
+    cpu: Optional[str] = None
+    cpu_type: Optional[str] = None
+    has_audio_mute: Optional[bool] = None
+    has_aux_serial: Optional[bool] = None
+    has_aux_serial_pwr: Optional[bool] = None
+    has_aux2_serial: Optional[bool] = None
+    has_aux2_serial_pwr: Optional[bool] = None
+    has_internal_gps: Optional[bool] = None
+    bluetooth: Optional[Literal["builtin", "optional"]] = None
+    bluetooth_aux_port: Optional[Literal[1, 2]] = None
+    has_ext_module_support: Optional[bool] = None
+    has_int_module_support: Optional[bool] = None
+    sport_max_baudrate: Optional[int] = None
+    surface: Optional[bool] = None
 
 class EXTI(BaseModel):
     irq: str
@@ -204,10 +248,47 @@ class Display(BaseModel):
     ltdc_irq_prio: Optional[int] = None
     dma_screen_irq_prio: Optional[int] = None
 
+class Touch(BaseModel):
+    touch_i2c_bus: str
+    touch_i2c_clk_rate: Optional[int] = None
+    touch_int_gpio: Optional[str] = None
+    touch_int_gpio_pin: Optional[str] = None
+    touch_rst_gpio: Optional[str] = None
+    touch_rst_gpio_pin: Optional[str] = None
+    touch_int_exti_line: Optional[str] = None
+    touch_int_exti_port: Optional[str] = None
+    touch_int_exti_syscfgline: Optional[str] = None
+    touch_panel_inverted: Optional[bool] = None
+    gt911_rotation_mode: Optional[int] = None
+    exti: Optional[List[EXTI]] = None
+
+
+class LedGroup(BaseModel):
+    # e.g. 'gimbal_left', exposed to Lua by getRGBLedInfo()
+    name: str
+    # first LED, as a Lua setRGBLedColor() index (0 = first bling LED)
+    first: int
+    count: int
+    # evenly spaced ring: angle of the first LED in degrees (0 = right,
+    # 90 = up), following LEDs go counter clockwise (1) or clockwise (-1)
+    start_angle: Optional[int] = None
+    direction: Optional[Literal[-1, 1]] = None
+
+    @model_validator(mode="after")
+    def check_ring(self: "LedGroup") -> "LedGroup":
+        if (self.start_angle is None) != (self.direction is None):
+            raise PydanticCustomError(
+                "LedGroupError",
+                "LED group needs both 'start_angle' and 'direction', or neither",
+            )
+        return self
+
+
 class LEDS(BaseModel):
     led_strip_length: Optional[int] = None
     bling_led_strip_start: Optional[int] = None
     bling_led_strip_length: Optional[int] = None
+    bling_groups: Optional[List[LedGroup]] = None
     cfs_led_strip_start: Optional[int] = None
     cfs_led_strip_length: Optional[int] = None
     cfs_leds_per_switch: Optional[int] = None
@@ -223,12 +304,29 @@ class LEDS(BaseModel):
     led_strip_timer_dma_irqhandler: Optional[str] = None
     led_strip_refresh_period: Optional[int] = None
     status_leds: Optional[bool] = False
+    status_led_rgb_strip: Optional[bool] = None
     gpio_led_gpio_on: Optional[str] = None
     gpio_led_gpio_off: Optional[str] = None
     led_red_gpio: Optional[str] = None
     led_red2_gpio: Optional[str] = None
     led_green_gpio: Optional[str] = None
     led_blue_gpio: Optional[str] = None
+    status_led_pwm_timer: Optional[str] = None
+    status_led_pwm_timer_freq: Optional[str] = None
+    status_led_pwm_timer_irqn: Optional[str] = None
+    status_led_pwm_timer_irqhandler: Optional[str] = None
+
+    @model_validator(mode="after")
+    def check_bling_groups(self: "LEDS") -> "LEDS":
+        for group in self.bling_groups or []:
+            if group.first < 0 or group.count <= 0 or \
+               group.first + group.count > (self.bling_led_strip_length or 0):
+                raise PydanticCustomError(
+                    "LedGroupError",
+                    "LED group '{name}' is outside the bling LEDs",
+                    {"name": group.name},
+                )
+        return self
 
 class IMU(BaseModel):
     imu_i2c_bus: Optional[str] = None
@@ -256,6 +354,7 @@ class RotEnc(BaseModel):
     rotary_encoder_timer: Optional[str] = None
     rotary_encoder_timer_irqn: Optional[str] = None
     rotary_encoder_timer_irqhandler: Optional[str] = None
+    rotary_encoder_granularity: Optional[int] = 2
     exti: Optional[List[EXTI]] = None
 
 class Haptic(BaseModel):
@@ -272,6 +371,27 @@ class Haptic(BaseModel):
     haptic_ccmr1: Optional[str] = None
     haptic_ccmr2: Optional[str] = None
     haptic_ccer: Optional[str] = None
+
+class USB(BaseModel):
+    usb_gpio_vbus: Optional[str] = None
+    usb_gpio_dm: Optional[str] = None
+    usb_gpio_dp: Optional[str] = None
+    usb_gpio_af: Optional[str] = None
+    usb_sw_gpio: Optional[str] = None
+
+class Trainer(BaseModel):
+    trainer_in_gpio: Optional[str] = None
+    trainer_in_timer_channel: Optional[str] = None
+    trainer_out_gpio: Optional[str] = None
+    trainer_out_timer_channel: Optional[str] = None
+    trainer_timer: Optional[str] = None
+    trainer_timer_irqn: Optional[str] = None
+    trainer_timer_irqhandler: Optional[str] = None
+    trainer_timer_freq: Optional[str] = None
+    trainer_gpio_af: Optional[str] = None
+    trainer_detect_gpio: Optional[str] = None
+    trainer_detect_inverted: Optional[bool] = None
+    trainer_jack_crossover: Optional[bool] = None
 
 Input = Union[StickInput, FlexInput, SwitchInput, RawInput, VBatInput, RTCBatInput, LuxInput]
 
@@ -423,6 +543,10 @@ class HardwareDefinition(BaseModel):
     imu: Optional[IMU] = None
     rotenc: Optional[RotEnc] = None
     haptic: Optional[Haptic] = None
+    touch: Optional[Touch] = None
+    usb: Optional[USB] = None
+    trainer: Optional[Trainer] = None
+    hardware: Hardware
     key_lock_combo: Optional[List[KeyEnum]] = None
 
     @model_validator(mode="after")

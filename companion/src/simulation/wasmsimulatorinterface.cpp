@@ -331,6 +331,8 @@ bool WasmSimulatorInterface::resolveExports()
   m_fnSetKey = wasm_runtime_lookup_function(m_moduleInst, "simuSetKey");
   m_fnSetTrim = wasm_runtime_lookup_function(m_moduleInst, "simuSetTrim");
   m_fnSetSwitch = wasm_runtime_lookup_function(m_moduleInst, "simuSetSwitch");
+  m_fnSetTxVoltage =
+      wasm_runtime_lookup_function(m_moduleInst, "simuSetTxVoltage");
   m_fnLcdChanged =
       wasm_runtime_lookup_function(m_moduleInst, "simuLcdChanged");
   m_fnLcdCopy = wasm_runtime_lookup_function(m_moduleInst, "simuLcdCopy");
@@ -441,7 +443,9 @@ void WasmSimulatorInterface::init()
   }
 
   m_stopRequested = false;
-  memset(m_analogValues, 0, sizeof(m_analogValues));
+
+  for (auto & value : m_analogValues)
+    value.store(0, std::memory_order_relaxed);
 
   // Call simuInit
   QMutexLocker lckr(&m_mutex);
@@ -582,12 +586,15 @@ void WasmSimulatorInterface::stop()
     return;
 
   m_stopRequested = true;
-  deinitAudio();
 
   {
     QMutexLocker lckr(&m_mutex);
     wasm_runtime_call_wasm(m_execEnv, m_fnStop, 0, nullptr);
   }
+
+  // Close audio only once simuStop() has joined the firmware threads, so the
+  // audio task cannot be inside SDL_QueueAudio() while the device closes.
+  deinitAudio();
 
   // Fully destroy the WASM module so the next init()/start() gets a clean
   // instance.  WASI threads created by the firmware's RTOS layer cannot be
@@ -613,13 +620,14 @@ void WasmSimulatorInterface::setVolumeGain(const int value)
 void WasmSimulatorInterface::setAnalogValue(uint8_t index, int16_t value)
 {
   if (index < MAX_ANALOGS)
-    m_analogValues[index] = value;
+    m_analogValues[index].store(value, std::memory_order_relaxed);
 }
 
+// Called from firmware threads; must not take m_mutex (see header).
 int16_t WasmSimulatorInterface::getAnalogValue(uint8_t index)
 {
   if (index < MAX_ANALOGS)
-    return m_analogValues[index];
+    return m_analogValues[index].load(std::memory_order_relaxed);
   return 0;
 }
 
@@ -639,6 +647,15 @@ void WasmSimulatorInterface::setSwitch(uint8_t swtch, int8_t state)
   QMutexLocker lckr(&m_mutex);
   uint32_t argv[2] = {swtch, (uint32_t)(int32_t)state};
   wasm_runtime_call_wasm(m_execEnv, m_fnSetSwitch, 2, argv);
+}
+
+void WasmSimulatorInterface::setTxVoltage(int32_t decivolts)
+{
+  if (!m_fnSetTxVoltage || !m_execEnv)
+    return;
+  QMutexLocker lckr(&m_mutex);
+  uint32_t argv[1] = {(uint32_t)decivolts};
+  wasm_runtime_call_wasm(m_execEnv, m_fnSetTxVoltage, 1, argv);
 }
 
 void WasmSimulatorInterface::setTrim(unsigned int idx, int value)
@@ -679,7 +696,9 @@ void WasmSimulatorInterface::setInputValue(int type, uint8_t index,
       setAnalogValue(index, value);
       break;
     case INPUT_SRC_TXVIN:
-      setAnalogValue(index, value);
+      // Routed via a dedicated WASM export, not setAnalogValue(): index here
+      // is always 0, which would collide with STICK_AXIS_LH.
+      setTxVoltage(value);
       emit txBatteryVoltageChanged((unsigned int)value);
       break;
     case INPUT_SRC_SWITCH:

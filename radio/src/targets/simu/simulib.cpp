@@ -52,6 +52,13 @@
 #include <assert.h>
 #include <deque>
 #include <stdint.h>
+#if defined(__wasm__)
+#include <thread>
+#endif
+
+// Dummy CPU ID
+static const uint32_t cpu_uid_data[3] = {0x12345678, 0x55AA55AA, 0x87654321};
+const uint32_t * const cpu_uid = &cpu_uid_data[0];
 
 // Monotonic event counter incremented each time haptic fires.
 // Host (WasmSimulatorInterface) compares against last-seen value to detect new events.
@@ -121,10 +128,14 @@ char * main_thread_error = nullptr;
 bool simu_shutdown = false;
 bool simu_running = false;
 bool simuCreateDefaultSettings = false;
+bool simuInitDone = false;
+bool simuBootComplete = false;
 
 
 volatile rotenc_t rotencValue = 0;
+#if defined(COLORLCD)
 volatile uint32_t rotencDt = 0;
+#endif
 
 rotenc_t rotaryEncoderGetValue()
 {
@@ -353,7 +364,7 @@ time_t simuLocalTimeToEpoch(struct tm* tm)
   return tm == nullptr ? 0 : mktime(tm);
 }
 
-void simuStart(bool tests)
+static void simuStartImpl(bool tests, int32_t utcOffset, bool bootOnThread)
 {
   if (simu_running)
     return;
@@ -368,6 +379,8 @@ void simuStart(bool tests)
     startOptions = (tests ? 0 : OPENTX_START_NO_SPLASH | OPENTX_START_NO_CALIBRATION | OPENTX_START_NO_CHECKS);
   }
   simu_shutdown = false;
+  simuInitDone = false;
+  simuBootComplete = false;
 
   /*
     g_tmr10ms must be non-zero otherwise some SF functions (that use this timer as a marker when it was last executed)
@@ -410,8 +423,18 @@ void simuStart(bool tests)
   lcdInit();
 
 #if !defined(SIMU_BOOTLOADER)
-  simuMain();
+#if defined(__wasm__)
+  if (bootOnThread) {
+    std::thread(simuMain).detach();
+  } else {
+    simuMain();
+  }
 #else
+  (void)bootOnThread;
+  simuMain();
+#endif
+#else
+  (void)bootOnThread;
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   struct sched_param sp;
@@ -424,6 +447,18 @@ void simuStart(bool tests)
 
   simu_running = true;
 }
+
+void simuStart(bool tests, int32_t utcOffset)
+{
+  simuStartImpl(tests, utcOffset, false);
+}
+
+#if defined(__wasm__)
+void simuStartAsync(bool tests, int32_t utcOffset)
+{
+  simuStartImpl(tests, utcOffset, true);
+}
+#endif
 
 extern task_handle_t mixerTaskId;
 extern task_handle_t menusTaskId;
@@ -440,11 +475,45 @@ void simuStop()
   task_shutdown_all();
 
   simu_running = false;
+  simuInitDone = false;
+  simuBootComplete = false;
 }
 
 bool simuIsRunning()
 {
   return simu_running;
+}
+
+// Lua is up once the interpreter reached its steady state (or is parked
+// behind a standalone script). Builds without Lua are always ready.
+static bool simuLuaReady()
+{
+#if defined(LUA)
+  if (luaState == INTERPRETER_RUNNING) return true;
+#if defined(COLORLCD)
+  if (luaState == INTERPRETER_PAUSED) return true;
+#endif
+  return false;
+#else
+  return true;
+#endif
+}
+
+void simuCheckBootComplete()
+{
+  if (simuInitDone && !simuBootComplete && simuLuaReady())
+    simuBootComplete = true;
+}
+
+void simuGuiHook()
+{
+  simuCheckBootComplete();
+  simuUiTreePoll();
+}
+
+bool simuIsBootComplete()
+{
+  return simu_running && simuBootComplete;
 }
 
 bool simuLcdChanged()
@@ -570,9 +639,10 @@ void setSelectedUsbMode(int mode) {}
 void delay_ms(uint32_t ms) { }
 void delay_us(uint16_t us) { }
 
-void flashWrite(uint32_t *address, const uint32_t *buffer)
+bool flashWrite(uint32_t *address, const uint32_t *buffer)
 {
   sleep_ms(10);
+  return true;
 }
 
 uint32_t isBootloaderStart(const uint8_t * block)
@@ -628,9 +698,21 @@ void rtcGetTime(struct gtm * t)
 {
 }
 
-void rtcSetTime(const struct gtm * t)
+uint16_t rtcGetTimeMs(struct gtm * t)
+{
+  rtcGetTime(t);
+  return 0;
+}
+
+void rtcDriverSetTime(const struct gtm * t)
 {
 }
+
+int32_t rtcGetCalibration() { return 0; }
+void rtcSetCalibration(int32_t units) { (void)units; }
+gtime_t rtcGetCalibrationRef() { return 0; }
+void rtcSetCalibrationRef(gtime_t t) { (void)t; }
+void rtcClearCalibrationRef() {}
 
 #if defined(PCBTARANIS)
 void sdPoll10ms() {}
@@ -1024,6 +1106,12 @@ void simuRotaryEncoderEvent(int32_t steps)
   // controls it moves the focus, and once a field is in edit mode it changes the
   // value (LVGL delivers LV_KEY_LEFT/RIGHT, which the controls turn into
   // EVT_ROTARY_LEFT/RIGHT themselves - see libui/numberedit.cpp).
+  if (steps == 0) return;
+  if (g_eeGeneral.rotEncMode == ROTARY_ENCODER_MODE_INVERT_BOTH)
+    steps = -steps;
+#if defined(COLORLCD)
+  rotencDt = time_get_ms();
+#endif
   rotencValue += steps * ROTARY_ENCODER_GRANULARITY;
 
   // Time stamp for the acceleration in LvglWrapper::rotaryDriverRead(), which is
@@ -1062,6 +1150,12 @@ int32_t simuGetCapability(uint8_t cap)
       return (auxSerialGetPort(SP_AUX1) != nullptr) ? 1 : 0;
     case 5:  // CAP_SERIAL_AUX2
       return (auxSerialGetPort(SP_AUX2) != nullptr) ? 1 : 0;
+    case 6:  // CAP_TELEM_CROSSFIRE
+#if defined(CROSSFIRE)
+      return 1;
+#else
+      return 0;
+#endif
     default:
       return 0;
   }
@@ -1084,9 +1178,11 @@ void simuSendTelemetry(uint8_t module, uint8_t protocol,
     case 1:  // SIMU_TELEMETRY_PROTOCOL_FRSKY_HUB
       frskyDProcessPacket(module, data, len);
       break;
+#if defined(CROSSFIRE)
     case 2:  // SIMU_TELEMETRY_PROTOCOL_CROSSFIRE
       processCrossfireTelemetryFrame(module, (uint8_t*)data, len);
       break;
+#endif
     case 3:  // SIMU_TELEMETRY_PROTOCOL_FRSKY_HUB_OOB
       if (len >= 3) {
         uint8_t id = data[0];

@@ -46,10 +46,10 @@ static const lv_coord_t e_col_dsc[] = {LV_GRID_FR(5), LV_GRID_FR(4),
 #endif
 
 // Line button grid
-static const lv_coord_t b_col_dsc[] = {40, 84, 84, LV_GRID_FR(1),
+static LAYOUT_VAL_SCALED(B_W1, 40)
+static LAYOUT_VAL_SCALED(B_W2, 84)
+static const lv_coord_t b_col_dsc[] = {B_W1, B_W2, B_W2, LV_GRID_FR(1),
                                        LV_GRID_TEMPLATE_LAST};
-
-static const lv_coord_t row_dsc[] = {LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST};
 
 class ScriptEditWindow : public Page
 {
@@ -86,7 +86,7 @@ class ScriptEditWindow : public Page
   {
     window->setFlexLayout();
 
-    FlexGridLayout grid(e_col_dsc, row_dsc, PAD_TINY);
+    FlexGridLayout grid(e_col_dsc, PAD_TINY);
 
     // the general pattern seems to be using capture-by-value for the closures:
     // so need to copy the pointers, not the objects
@@ -151,7 +151,7 @@ class ScriptEditWindow : public Page
               return std::string(s);
             });
         lbl->padLeft(PAD_LARGE);
-        new DynamicNumber<int16_t>(
+        new DynamicNumber(DN_SIGNED, 
             line, rect_t{}, [=]() { return calcRESXto1000(so->value); },
             COLOR_THEME_PRIMARY1_INDEX, PREC1);
       }
@@ -182,7 +182,7 @@ class ScriptLineButton : public ListLineButton
     padLeft(PAD_TINY);
     padRight(PAD_TINY);
     lv_obj_set_layout(lvobj, LV_LAYOUT_GRID);
-    lv_obj_set_grid_dsc_array(lvobj, b_col_dsc, row_dsc);
+    lv_obj_set_grid_dsc_array(lvobj, b_col_dsc, default_row_dsc);
     lv_obj_set_style_pad_row(lvobj, 0, 0);
     lv_obj_set_style_pad_column(lvobj, PAD_SMALL, 0);
 
@@ -306,5 +306,5 @@ void ModelMixerScriptsPage::build(Window* window, int8_t focusIdx)
 void ModelMixerScriptsPage::editLine(Window* window, uint8_t idx)
 {
   Window* editWindow = new ScriptEditWindow(idx);
-  editWindow->setCloseHandler([=]() { rebuild(window, idx); });
+  editWindow->onClosing([=]() { rebuild(window, idx); });
 }

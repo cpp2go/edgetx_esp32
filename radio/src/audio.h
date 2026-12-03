@@ -98,6 +98,11 @@ constexpr uint8_t AUDIO_FILENAME_MAXLEN = (AUDIO_LUA_FILENAME_MAXLEN > AUDIO_MOD
   #define AUDIO_BUFFER_COUNT           (3)
 #endif
 
+static_assert((AUDIO_QUEUE_LENGTH & (AUDIO_QUEUE_LENGTH - 1)) == 0,
+              "AUDIO_QUEUE_LENGTH must be a power of 2");
+static_assert(2 * AUDIO_BUFFER_COUNT <= 255,
+              "AUDIO_BUFFER_COUNT free-running counter must fit in uint8_t");
+
 #define BEEP_MIN_FREQ                  (150)
 #define BEEP_MAX_FREQ                  (15000)
 #define BEEP_DEFAULT_FREQ              (2250)
@@ -292,6 +297,7 @@ class MixedContext {
     bool isTone() const { return fragment.type == FRAGMENT_TONE; };
     bool isFile() const { return fragment.type == FRAGMENT_FILE; };
     bool hasPromptId(uint8_t id) const { return fragment.id == id; };
+    uint8_t getPromptId() const { return fragment.id; };
 
     int mixBuffer(AudioBuffer *buffer, int toneVolume, int wavVolume, unsigned int fade, int8_t pan = AUDIO_PAN_CENTER)
     {
@@ -316,17 +322,28 @@ class AudioBufferFifo {
 #endif
 
   private:
+    // free-running counters in [0, 2*AUDIO_BUFFER_COUNT); each written by only one side
     volatile uint8_t readIdx;
     volatile uint8_t writeIdx;
 
-    inline uint8_t nextBufferIdx(uint8_t idx) const
+    inline uint8_t nextIndex(uint8_t idx) const
     {
-      return (idx >= AUDIO_BUFFER_COUNT - 1 ? 0 : idx + 1);
+      return (idx >= 2 * AUDIO_BUFFER_COUNT - 1 ? 0 : idx + 1);
     }
 
-    bool full() const { return readIdx == nextBufferIdx(writeIdx); }
+    inline uint8_t slot(uint8_t idx) const
+    {
+      return idx >= AUDIO_BUFFER_COUNT ? idx - AUDIO_BUFFER_COUNT : idx;
+    }
+
+    uint8_t used() const
+    {
+      uint8_t w = writeIdx, r = readIdx;
+      return w >= r ? w - r : w + 2 * AUDIO_BUFFER_COUNT - r;
+    }
+
+    bool full() const { return used() == AUDIO_BUFFER_COUNT; }
     bool empty() const { return readIdx == writeIdx; }
-    uint8_t used() const { return (writeIdx - readIdx) % AUDIO_BUFFER_COUNT; }
 
    public:
     AudioBufferFifo() : readIdx(0), writeIdx(0)
@@ -338,22 +355,20 @@ class AudioBufferFifo {
     // with audioPushBuffer()
     AudioBuffer *getEmptyBuffer() const
     {
-      return full() ? nullptr : &audioBuffers[writeIdx];
+      return full() ? nullptr : &audioBuffers[slot(writeIdx)];
     }
 
     // puts filled buffer into FIFO
-    void audioPushBuffer() { writeIdx = nextBufferIdx(writeIdx); }
+    void audioPushBuffer() { writeIdx = nextIndex(writeIdx); }
 
     // frees the last played buffer
-    void freeNextFilledBuffer() { readIdx = nextBufferIdx(readIdx); }
+    void freeNextFilledBuffer() { readIdx = nextIndex(readIdx); }
 
     // returns a pointer to the audio buffer to be played
     const AudioBuffer *getNextFilledBuffer()
     {
-      return empty() ? nullptr : &audioBuffers[readIdx];
+      return empty() ? nullptr : &audioBuffers[slot(readIdx)];
     }
-
-    bool filledAtleast(int noBuffers) const { return used() >= noBuffers; }
 };
 
 class AudioFragmentFifo
@@ -362,13 +377,25 @@ class AudioFragmentFifo
   friend void printAudioVars();
 #endif
   private:
+    // free-running counters in [0, 2*AUDIO_QUEUE_LENGTH); each written by only one side
     volatile uint8_t ridx;
     volatile uint8_t widx;
     AudioFragment fragments[AUDIO_QUEUE_LENGTH];
 
     uint8_t nextIdx(uint8_t idx) const
     {
-      return (idx + 1) & (AUDIO_QUEUE_LENGTH - 1);
+      return (idx + 1) & (2 * AUDIO_QUEUE_LENGTH - 1);
+    }
+
+    uint8_t slot(uint8_t idx) const
+    {
+      return idx & (AUDIO_QUEUE_LENGTH - 1);
+    }
+
+    uint8_t used() const
+    {
+      uint8_t w = widx, r = ridx;
+      return w >= r ? w - r : w + 2 * AUDIO_QUEUE_LENGTH - r;
     }
 
   public:
@@ -378,7 +405,7 @@ class AudioFragmentFifo
     {
       uint8_t i = ridx;
       while (i != widx) {
-        AudioFragment & fragment = fragments[i];
+        AudioFragment & fragment = fragments[slot(i)];
         if (fragment.id == id) return true;
         i = nextIdx(i);
       }
@@ -389,7 +416,7 @@ class AudioFragmentFifo
     {
       uint8_t i = ridx;
       while (i != widx) {
-        AudioFragment & fragment = fragments[i];
+        AudioFragment & fragment = fragments[slot(i)];
         if (fragment.id == id) fragment.clear();
         i = nextIdx(i);
       }
@@ -403,7 +430,7 @@ class AudioFragmentFifo
 
     bool full() const
     {
-      return ridx == nextIdx(widx);
+      return used() == AUDIO_QUEUE_LENGTH;
     }
 
     void clear()
@@ -414,8 +441,8 @@ class AudioFragmentFifo
     const AudioFragment * get()
     {
       if (!empty()) {
-        const AudioFragment * result = &fragments[ridx];
-        if (!fragments[ridx].repeat--) {
+        const AudioFragment * result = &fragments[slot(ridx)];
+        if (!fragments[slot(ridx)].repeat--) {
           // repeat is done, move to the next fragment
           ridx = nextIdx(ridx);
         }
@@ -428,7 +455,7 @@ class AudioFragmentFifo
     {
       if (!full()) {
         // TRACE("fragment %d at %d", fragment.type, widx);
-        fragments[widx] = fragment;
+        fragments[slot(widx)] = fragment;
         widx = nextIdx(widx);
       }
     }
@@ -460,6 +487,12 @@ class AudioQueue {
 
     AudioBufferFifo buffersFifo;
 
+    // Records that a prompt's WAV was fully read so isPlaying() can keep
+    // returning true for a short grace period while its audio still drains
+    // from the buffer FIFO / DMA. Closes a repeat-trigger race that appears
+    // when a track's length is close to the special-function repeat interval.
+    void notePromptDrained(uint8_t id);
+
   private:
     volatile bool _started;
     MixedContext normalContext;
@@ -467,6 +500,13 @@ class AudioQueue {
     ToneContext  priorityContext;
     ToneContext  varioContext;
     AudioFragmentFifo fragmentsFifo;
+
+    volatile uint8_t   _lastDrainedId = 0;
+    volatile tmr10ms_t _lastDrainedTime = 0;
+
+    // Latch so an SD-starvation underrun is traced once per event (on the
+    // FIFO-empty -> still-playing edge), not on every wakeup() while starved.
+    bool _underrunReported = false;
 };
 
 extern uint8_t currentSpeakerVolume;
@@ -524,6 +564,11 @@ void audioTimerCountdown(uint8_t timer, int value);
 #define AUDIO_TRAINER_CONNECTED() audioEvent(AU_TRAINER_CONNECTED)
 #define AUDIO_TRAINER_LOST()     audioEvent(AU_TRAINER_LOST)
 #define AUDIO_TRAINER_BACK()     audioEvent(AU_TRAINER_BACK)
+
+#if defined(VOICE_CONTROL_SENSOR)
+  #define AUDIO_HELLORADIO()      audioPlay(AU_HELLORADIO)
+  #define AUDIO_OKAY()            audioPlay(AU_OKAY)
+#endif
 
 #else // AUDIO
 

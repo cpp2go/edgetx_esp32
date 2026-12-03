@@ -38,7 +38,7 @@ LuaMemTracer lsStandaloneTrace;
 
 static void luaStandaloneHook(lua_State * L, lua_Debug *ar)
 {
-  else if (ar->event == LUA_HOOKLINE) {
+  if (ar->event == LUA_HOOKLINE) {
     lua_getinfo(L, "nSl", ar);
     LuaMemTracer * tracer = &lsStandaloneTrace;
     if (tracer->alloc || tracer->free) {
@@ -175,6 +175,34 @@ StandaloneLuaWindow::StandaloneLuaWindow(bool useLvgl, int initFn, int runFn) :
 #if defined(USE_HATS_AS_KEYS)
   setTransposeHatsForLUA(true);
 #endif
+
+  onClosing([=]() {
+    // In case keyboard was open when window closed
+    Keyboard::hideKeyboard();
+
+    luaL_unref(lsStandalone, LUA_REGISTRYINDEX, initFunction);
+    luaL_unref(lsStandalone, LUA_REGISTRYINDEX, runFunction);
+    luaLcdBuffer = nullptr;
+
+    luaClose(&lsStandalone);
+
+    if (lcdBuffer) delete lcdBuffer;
+    lcdBuffer = nullptr;
+
+    luaScriptManager = nullptr;
+
+    _instance = nullptr;
+
+#if defined(USE_HATS_AS_KEYS)
+    setTransposeHatsForLUA(false);
+#endif
+
+    luaState = prevLuaState;
+
+    luaEmptyEventBuffer();
+
+    MainWindow::instance()->enableWidgetRefresh(true);
+  });
 }
 
 void StandaloneLuaWindow::setup(bool useLvgl, int initFn, int runFn)
@@ -186,36 +214,6 @@ void StandaloneLuaWindow::setup(bool useLvgl, int initFn, int runFn)
 StandaloneLuaWindow* StandaloneLuaWindow::instance()
 {
   return _instance;
-}
-
-void StandaloneLuaWindow::deleteLater()
-{
-  if (_deleted) return;
-
-  luaL_unref(lsStandalone, LUA_REGISTRYINDEX, initFunction);
-  luaL_unref(lsStandalone, LUA_REGISTRYINDEX, runFunction);
-  luaLcdBuffer = nullptr;
-
-  luaClose(&lsStandalone);
-
-  if (lcdBuffer) delete lcdBuffer;
-  lcdBuffer = nullptr;
-
-  luaScriptManager = nullptr;
-
-  _instance = nullptr;
-
-#if defined(USE_HATS_AS_KEYS)
-  setTransposeHatsForLUA(false);
-#endif
-
-  luaState = prevLuaState;
-
-  luaEmptyEventBuffer();
-
-  MainWindow::instance()->enableWidgetRefresh(true);
-
-  Window::deleteLater();
 }
 
 void StandaloneLuaWindow::checkEvents()
@@ -241,7 +239,7 @@ void StandaloneLuaWindow::checkEvents()
   luaNextEvent(&evt);
   if (evt.event == EVT_KEY_LONG(KEY_EXIT)) {
     killEvents(evt.event);
-    deleteLater();
+    closeWindow();
   } else {
     if (runFunction != LUA_REFNIL) {
       lua_rawgeti(lsStandalone, LUA_REGISTRYINDEX, runFunction);
@@ -263,11 +261,12 @@ void StandaloneLuaWindow::checkEvents()
           int scriptResult = lua_tointeger(lsStandalone, -1);
           lua_pop(lsStandalone, 1);  /* pop returned value */
           if (scriptResult != 0) {
-            deleteLater();
+            closeWindow();
           } else {
-            if (useLvglLayout() && !hasError) {
+            if (useLvglLayout() && !scriptDisabled) {
               PROTECT_LUA() {
-                if (!callRefs(lsStandalone)) {
+                // callRefs reports its own errors; avoid reporting twice
+                if (!callRefs(lsStandalone) && !scriptDisabled) {
                   luaShowError();
                 }
               } else {
@@ -284,7 +283,7 @@ void StandaloneLuaWindow::checkEvents()
           nextScript[FF_MAX_LFN] = '\0';
           _instance = nullptr;
           lua_settop(lsStandalone, 0);
-          deleteLater();
+          closeWindow();
           luaExecStandalone(nextScript);
         }
       }
@@ -296,7 +295,7 @@ void StandaloneLuaWindow::checkEvents()
   luaLcdAllowed = false;
 }
 
-void StandaloneLuaWindow::onClicked() { Keyboard::hide(false); LuaScriptManager::onClickedEvent(); }
+void StandaloneLuaWindow::onClicked() { LuaScriptManager::onClickedEvent(); }
 
 void StandaloneLuaWindow::onCancel() { LuaScriptManager::onCancelEvent(); }
 
@@ -357,15 +356,16 @@ void StandaloneLuaWindow::luaShowError()
 {
   if (runFunction != LUA_REFNIL) luaL_unref(lsStandalone, LUA_REGISTRYINDEX, runFunction);
   runFunction = LUA_REFNIL;
-  hasError = true;
+  scriptDisabled = true;
   extern void luaError(lua_State *L, uint8_t error);
   luaError(lsStandalone, SCRIPT_SYNTAX_ERROR);
 }
 
 void StandaloneLuaWindow::showError(bool firstCall, const char* title, const char* msg)
 {
+  if (runFunction != LUA_REFNIL) luaL_unref(lsStandalone, LUA_REGISTRYINDEX, runFunction);
   runFunction = LUA_REFNIL;
-  hasError = true;
+  scriptDisabled = true;
   if (!errorModal) {
     lv_obj_set_scroll_dir(lvobj, LV_DIR_NONE);
     errorModal = lv_obj_create(lvobj);

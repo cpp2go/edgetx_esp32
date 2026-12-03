@@ -50,49 +50,16 @@ class NumberEdit : public TextButton
   void setAccelFactor(int value) { accelFactor = value; }
   void setValue(int value);
 
-  void setPrefix(const std::string& value)
-  {
-    prefix = std::move(value);
-    update();
-  }
+  void setPrefix(const std::string& value);
+  void setSuffix(const std::string& value);
+  void setZeroText(const std::string& value);
 
-  void setSuffix(const std::string& value)
-  {
-    suffix = std::move(value);
-    update();
-  }
-
-  void setZeroText(const std::string& value)
-  {
-    zeroText = std::move(value);
-    update();
-  }
-
-  void setAvailableHandler(std::function<bool(int)> handler)
-  {
-    isValueAvailable = std::move(handler);
-  }
-
-  void setDisplayHandler(std::function<std::string(int value)> function)
-  {
-    displayFunction = std::move(function);
-    update();
-  }
-
-  void setSetValueHandler(std::function<void(int)> handler)
-  {
-    _setValue = std::move(handler);
-  }
-
-  void setGetValueHandler(std::function<int()> handler)
-  {
-    _getValue = std::move(handler);
-  }
-
-  void setOnEditedHandler(std::function<void(int)> handler)
-  {
-    onEdited = std::move(handler);
-  }
+  void setAvailableHandler(std::function<bool(int)> handler);
+  void setDisplayHandler(std::function<std::string(int value)> function);
+  void setSetValueHandler(std::function<void(int)> handler);
+  void setGetValueHandler(std::function<int()> handler);
+  void setOnEditedHandler(std::function<void(int)> handler);
+  void setOnEditStartHandler(std::function<void()> handler);
 
   int32_t getValue() const { return _getValue != nullptr ? _getValue() : 0; }
 
@@ -102,7 +69,8 @@ class NumberEdit : public TextButton
   NumberArea* edit = nullptr;
   std::function<int()> _getValue;
   std::function<void(int)> _setValue;
-  std::function<void(int)> onEdited;
+  std::function<void(int)> onEdited = nullptr;
+  std::function<void()> onEditStart = nullptr;
   int vdefault = 0;
   int vmin;
   int vmax;
@@ -115,11 +83,18 @@ class NumberEdit : public TextButton
   std::string zeroText;
   std::function<std::string(int)> displayFunction;
   std::function<bool(int)> isValueAvailable;
+  bool directEdit = false;
 
   std::string getDisplayVal();
 
   void updateDisplay();
-  void openEdit();
+  void changeValue(int step);
+  void setDirectEdit(bool editMode);
 
+  void onCancel() override;
+  void onClicked() override;
   void checkEvents() override;
+
+  bool customEventHandler(lv_event_code_t code, lv_event_t *e) override;
+  void handleKBEvent(int n);
 };

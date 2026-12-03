@@ -29,6 +29,9 @@
 #include "hal/switch_driver.h"
 #include "edgetx.h"
 #include "switches.h"
+#if defined(VOICE_CONTROL_SENSOR)
+#include "drivers/CI1302_voice_integration.h"
+#endif
 
 static char _static_str_buffer[32];
 static const char s_charTab[] = "_-.,";
@@ -136,11 +139,6 @@ char *strAppendStringWithIndex(char *dest, const char *s, int idx)
   return strAppendUnsigned(strAppend(dest, s), abs(idx));
 }
 
-#define SECONDSPERMIN 60
-#define SECONDSPERHOUR (60 * SECONDSPERMIN)
-#define SECONDSPERDAY (24 * SECONDSPERHOUR)
-#define SECONDSPERYEAR (365 * SECONDSPERDAY)
-
 char *getFormattedTimerString(char *dest, int32_t tme,
                               TimerOptions timerOptions)
 {
@@ -232,99 +230,6 @@ char *getFormattedTimerString(char *dest, int32_t tme,
   return dest;
 }
 
-void splitTimer(char *sDb0, char *sDb1, char *sUnit0, char *sUnit1, int tme,
-                bool bLowerCase)
-{
-  char *s0 = sDb0;
-  char *s1 = sDb1;
-  char *s2 = sUnit0;
-  char *s3 = sUnit1;
-  s0[0] = s1[0] = s0[1] = s1[1] = '0';
-  div_t qr;
-  int val = tme;
-  uint8_t digit_group = 0;
-
-  /*
-  if (tme < 0) {
-    tme = -tme;
-    *s++ = '-';
-  }
-  */
-  // years
-  qr = div((int)val, SECONDSPERYEAR);
-  if (qr.quot != 0) {
-    qr = div((int)val, SECONDSPERYEAR);
-    *s0++ += (qr.quot / 10);
-    *s0++ += (qr.quot % 10);
-    *s0 = 0;
-    ;
-    *s2++ = bLowerCase ? 'y' : 'Y';
-    *s2 = 0;
-    digit_group++;
-    val = qr.rem;
-  }
-  // days
-  qr = div((int)val, SECONDSPERDAY);
-  if (digit_group == 1) {
-    *s1++ += (qr.quot / 10);
-    *s1++ += (qr.quot % 10);
-    *s1 = 0;
-    *s3++ = bLowerCase ? 'd' : 'D';
-    *s3 = 0;
-    return;
-  }
-  if (qr.quot != 0) {
-    *s0++ += (qr.quot / 10);
-    *s0++ += (qr.quot % 10);
-    *s0 = 0;
-    ;
-    *s2++ = bLowerCase ? 'd' : 'D';
-    *s2 = 0;
-    digit_group++;
-    val = qr.rem;
-  }
-  // hours
-  qr = div((int)val, SECONDSPERHOUR);
-  if (digit_group == 1) {
-    *s1++ += (qr.quot / 10);
-    *s1++ += (qr.quot % 10);
-    *s1 = 0;
-    *s3++ = bLowerCase ? 'h' : 'H';
-    *s3 = 0;
-    return;
-  }
-  if (qr.quot != 0) {
-    *s0++ += (qr.quot / 10);
-    *s0++ += (qr.quot % 10);
-    *s0 = 0;
-    *s2++ = bLowerCase ? 'h' : 'H';
-    *s2 = 0;
-    digit_group++;
-    val = qr.rem;
-  }
-  // minutes
-  qr = div((int)val, SECONDSPERMIN);
-  if (digit_group == 1) {
-    *s1++ += (qr.quot / 10);
-    *s1++ += (qr.quot % 10);
-    *s1 = 0;
-    *s3++ = bLowerCase ? 'm' : 'M';
-    *s3 = 0;
-    return;
-  }
-  *s0++ += (qr.quot / 10);
-  *s0++ += (qr.quot % 10);
-  *s0 = 0;
-  *s2++ = bLowerCase ? 'm' : 'M';
-  *s2 = 0;
-  // seconds
-  *s1++ += (qr.rem / 10);
-  *s1++ += (qr.rem % 10);
-  *s1 = 0;
-  *s3++ = bLowerCase ? 's' : 'S';
-  *s3 = 0;
-}
-
 char *getCurveString(char *dest, int idx)
 {
   if (idx == 0) {
@@ -337,7 +242,7 @@ char *getCurveString(char *dest, int idx)
     idx = -idx;
   }
 
-  if (g_model.curves[idx - 1].name[0])
+  if (idx <= MAX_CURVES && g_model.curves[idx - 1].name[0])
     strAppend(s, g_model.curves[idx - 1].name, LEN_CURVE_NAME);
   else
     strAppendStringWithIndex(s, STR_CV, idx);
@@ -367,19 +272,26 @@ char *getGVarString(char *dest, int idx)
 }
 
 #if defined(COLORLCD)
-char *getValueOrGVarString(char *dest, size_t len, gvar_t value,
-                           LcdFlags flags, const char *suffix,
-                           gvar_t offset, bool usePPMUnit)
+static char *getSourceOrValueString(char *dest, size_t len, bool isSource,
+                                    int16_t value, LcdFlags flags,
+                                    const char *suffix, gvar_t offset,
+                                    bool usePPMUnit)
 {
-  if (GV_IS_GV_VALUE(value)) {
-    int index = GV_INDEX_FROM_VALUE(value);
-    return getGVarString(dest, index);
+  if (isSource) {
+    int idx = abs(value);
+    if (idx >= MIXSRC_FIRST_GVAR && idx <= MIXSRC_LAST_GVAR) {
+      int gvar = idx - MIXSRC_FIRST_GVAR;
+      getGVarString(dest, (value < 0) ? -gvar - 1 : gvar);
+    } else {
+      const char* s = getSourceString(value);
+      strncpy(dest, s, len);
+    }
+  } else {
+    value += offset;
+    if (usePPMUnit && g_eeGeneral.ppmunit == PPM_US)
+      value = value * 128 / 25;
+    formatNumberAsString(dest, len, value, flags, 0, nullptr, suffix);
   }
-
-  value += offset;
-  if (usePPMUnit && g_eeGeneral.ppmunit == PPM_US)
-    value = value * 128 / 25;
-  formatNumberAsString(dest, len, value, flags, 0, nullptr, suffix);
   return dest;
 }
 
@@ -389,20 +301,17 @@ char *getValueOrSrcVarString(char *dest, size_t len, gvar_t value,
 {
   SourceNumVal v;
   v.rawValue = value;
-  if (v.isSource) {
-    if (abs(v.value) >= MIXSRC_FIRST_GVAR && v.value <= MIXSRC_LAST_GVAR) {
-      getGVarString(dest, (v.value < 0) ? v.value + MIXSRC_FIRST_GVAR - 1 : v.value - MIXSRC_FIRST_GVAR);
-    } else {
-      const char* s = getSourceString(v.value);
-      strncpy(dest, s, len);
-    }
-  } else {
-    v.value += offset;
-    if (usePPMUnit && g_eeGeneral.ppmunit == PPM_US)
-      v.value = v.value * 128 / 25;
-    formatNumberAsString(dest, len, v.value, flags, 0, nullptr, suffix);
-  }
-  return dest;
+  return getSourceOrValueString(dest, len, v.isSource, v.value, flags, suffix,
+                                offset, usePPMUnit);
+}
+
+char *getLimitNumString(char *dest, size_t len, uint16_t value, LcdFlags flags,
+                        gvar_t offset, bool usePPMUnit)
+{
+  LimitNumVal v;
+  v.rawValue = value;
+  return getSourceOrValueString(dest, len, v.isSource, v.value, flags, nullptr,
+                                offset, usePPMUnit);
 }
 #endif
 
@@ -475,6 +384,9 @@ char *getSwitchPositionName(char *dest, swsrc_t idx, bool defaultOnly)
     return strcpy(dest, STR_EMPTY);
   } else if (idx == SWSRC_OFF) {
     return getStringAtIndex(dest, STR_OFFON, 0);
+  } else if (idx < SWSRC_FIRST || idx > SWSRC_LAST) {
+    *dest = '\0';
+    return dest;
   }
 
   char *s = dest;
@@ -724,7 +636,7 @@ char *getSourceString(char (&destRef)[L], mixsrc_t idx, bool defaultOnly)
     pos[dest_len - 1] = '\0';
   }
 #if defined(IMU)
-  else if (idx <= MIXSRC_TILT_Y) {
+  else if (idx <= MIXSRC_G_FORCE) {
     idx -= MIXSRC_TILT_X;
     getStringAtIndex(dest, STR_IMU_VSRCRAW, idx);
   }
@@ -743,6 +655,12 @@ char *getSourceString(char (&destRef)[L], mixsrc_t idx, bool defaultOnly)
 #if defined(LUMINOSITY_SENSOR)
   else if (idx == MIXSRC_LIGHT) {
     strncpy(dest, STR_SRC_LIGHT, dest_len - 1);
+  }
+#endif
+#if defined(VOICE_CONTROL_SENSOR)
+  else if (idx >= MIXSRC_VGR && idx <= MIXSRC_LAST_VOICE) {
+    const char* voiceName = CI1302_voiceIntegrationMixSrcName(idx);
+    strncpy(dest, voiceName ? voiceName : "", dest_len - 1);
   }
 #endif
   else if (idx <= MIXSRC_LAST_HELI) {
@@ -787,12 +705,20 @@ char *getSourceString(char (&destRef)[L], mixsrc_t idx, bool defaultOnly)
     strAppendStringWithIndex(dest, STR_GV, idx + 1);
 #endif
   } else if (idx < MIXSRC_FIRST_TIMER) {
-    // Built-in sources: TX Voltage, Time, GPS (+ reserved)
+    // Built-in sources: TX Voltage (+ battery sensor current/power), Time, GPS (+ reserved)
     const char *src_str;
     switch (idx) {
       case MIXSRC_TX_VOLTAGE:
         src_str = STR_SRC_BATT;
         break;
+#if defined(MODULE_BATTERY_SENSOR)
+      case MIXSRC_TX_BAT_CURRENT:
+        src_str = STR_SRC_BAT_CURRENT;
+        break;
+      case MIXSRC_TX_BAT_POWER:
+        src_str = STR_SRC_BAT_POWER;
+        break;
+#endif
       case MIXSRC_TX_TIME:
         src_str = STR_SRC_TIME;
         break;
@@ -959,6 +885,16 @@ char *getSourceCustomValueString(char (&dest)[L], mixsrc_t source, int32_t val,
     formatNumberAsString(dest, len, val, flags | PREC1);
     return dest;
   }
+#if defined(MODULE_BATTERY_SENSOR)
+  else if (source == MIXSRC_TX_BAT_CURRENT) {
+    getValueWithUnit(dest, len, val, UNIT_AMPS, flags | PREC1);
+    return dest;
+  }
+  else if (source == MIXSRC_TX_BAT_POWER) {
+    getValueWithUnit(dest, len, val, UNIT_WATTS, flags | PREC2);
+    return dest;
+  }
+#endif
 #if defined(INTERNAL_GPS)
   else if (source == MIXSRC_TX_GPS) {
     if (gpsData.fix) {
@@ -1183,6 +1119,7 @@ char *strAppendSigned(char *dest, int32_t value, uint8_t digits, uint8_t radix)
   return strAppendUnsigned(dest, (uint32_t)value, digits, radix);
 }
 
+// NOTE: 'dest' buffer must be at least 'len + 1' bytes long to allow for nul terminator
 char *strAppend(char *dest, const char *source, int len)
 {
   if (source == nullptr) { *dest = '\0'; return dest; }

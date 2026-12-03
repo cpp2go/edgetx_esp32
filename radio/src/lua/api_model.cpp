@@ -51,10 +51,11 @@ Get current Model information
  * `name` (string) model name
  * `extendedLimits` (boolean) extended limits enabled
  * `jitterFilter` (number) model level ADC filter
+ * `usbMode` (number) model level USB mode (0 = global, 1 = ask, 2 = joystick, 3 = storage, 4 = serial)
  * `bitmap` (string) bitmap name (not present on X7)
  * `filename` (string) model filename
 
-@status current Introduced in 2.0.6, changed in 2.2.0, filename added in 2.6.0, extendedLimits, jitterFilter, and labels added in 2.8.0
+@status current Introduced in 2.0.6, changed in 2.2.0, filename added in 2.6.0, extendedLimits, jitterFilter, and labels added in 2.8.0, usbMode added in 3.0.0
 */
 static int luaModelGetInfo(lua_State *L)
 {
@@ -62,6 +63,7 @@ static int luaModelGetInfo(lua_State *L)
   lua_pushtablenstring(L, "name", g_model.header.name);
   lua_pushtableboolean(L, "extendedLimits", g_model.extendedLimits);
   lua_pushtableinteger(L, "jitterFilter", g_model.jitterFilter);
+  lua_pushtableinteger(L, "usbMode", g_model.usbMode);
 #if LCD_DEPTH > 1
   lua_pushtablenstring(L, "bitmap", g_model.header.bitmap);
 #endif
@@ -90,7 +92,7 @@ Set the current Model information
 @notice If a parameter is missing from the value, then
 that parameter remains unchanged.
 
-@status current Introduced in 2.0.6, extendedLimits and jitterFilter added in 2.8.0
+@status current Introduced in 2.0.6, extendedLimits and jitterFilter added in 2.8.0, usbMode added in 3.0.0
 */
 static int luaModelSetInfo(lua_State *L)
 {
@@ -109,6 +111,11 @@ static int luaModelSetInfo(lua_State *L)
       auto j = lua_tointeger(L, -1);
       if (j > OVERRIDE_ON) j = OVERRIDE_ON;
       g_model.jitterFilter = j;
+    }
+    else if (!strcmp(key, "usbMode")) {
+      auto m = lua_tointeger(L, -1);
+      if (m < USBMODE_GLOBAL || m > USBMODE_SERIAL) m = USBMODE_GLOBAL;
+      g_model.usbMode = m;
     }
 #if LCD_DEPTH > 1
     else if (!strcmp(key, "bitmap")) {
@@ -408,6 +415,38 @@ static int luaModelResetTimer(lua_State *L)
   return 0;
 }
 
+// Out of range switches are treated as no switch
+static swsrc_t luaCheckSwitch(lua_Integer swtch)
+{
+  return (swtch >= SWSRC_FIRST && swtch <= SWSRC_LAST) ? swtch : SWSRC_NONE;
+}
+
+// Curve function and custom curve values index arrays, so reset invalid ones
+static void luaCheckCurveRef(CurveRef& curve)
+{
+  SourceNumVal v;
+  v.rawValue = curve.value;
+
+  switch (curve.type) {
+    case CURVE_REF_DIFF:
+    case CURVE_REF_EXPO:
+      // value is limited when used
+      break;
+    case CURVE_REF_FUNC:
+      if (v.isSource || v.value < 0 || v.value >= CURVE_BASE)
+        curve.value = 0;
+      break;
+    case CURVE_REF_CUSTOM:
+      if (v.isSource || abs(v.value) > MAX_CURVES)
+        curve.value = 0;
+      break;
+    default:
+      curve.type = CURVE_REF_DIFF;
+      curve.value = 0;
+      break;
+  }
+}
+
 static unsigned int getFirstInput(unsigned int chn)
 {
   for (unsigned int i=0; i<MAX_EXPOS; i++) {
@@ -613,9 +652,9 @@ Return input data for given input and line number
  * `curveType` (number) curve type (function, expo, custom curve)
  * `curveValue` (number) curve index
  * `carryTrim` deprecated, please use trimSource instead. WARNING: carryTrim was getting negative values (carryTrim = - trimSource)
- * 'trimSource' (number) a positive number representing trim source
- * 'side' (number) input side (positive, negative or all)
- * 'flightModes' (number) bit-mask of active flight modes
+ * `trimSource` (number) a positive number representing trim source
+ * `side` (number) input side (positive, negative or all)
+ * `flightModes` (number) bit-mask of active flight modes
 
 @status current Introduced in 2.0.0, curveType/curveValue/carryTrim added in 2.3, inputName added 2.3.10, flighmode reworked in 2.3.11, broken carryTrim replaced by trimSource in 2.8.1, scale added in 2.10, side added in 2.11
 */
@@ -705,7 +744,7 @@ static int luaModelInsertInput(lua_State *L)
         expo->offset = luaIntToSourceNumval(luaL_checkinteger(L, -1));
       }
       else if (!strcmp(key, "switch")) {
-        expo->swtch = luaL_checkinteger(L, -1);
+        expo->swtch = luaCheckSwitch(luaL_checkinteger(L, -1));
       }
       else if (!strcmp(key, "curveType")) {
         expo->curve.type = luaL_checkinteger(L, -1);
@@ -720,6 +759,7 @@ static int luaModelInsertInput(lua_State *L)
         expo->flightModes = luaL_checkinteger(L, -1);
       }
     }
+    luaCheckCurveRef(expo->curve);
   }
 
   return 0;
@@ -932,7 +972,7 @@ static int luaModelInsertMix(lua_State *L)
         mix->offset = luaIntToSourceNumval(luaL_checkinteger(L, -1));
       }
       else if (!strcmp(key, "switch")) {
-        mix->swtch = luaL_checkinteger(L, -1);
+        mix->swtch = luaCheckSwitch(luaL_checkinteger(L, -1));
       }
       else if (!strcmp(key, "curveType")) {
         mix->curve.type = luaL_checkinteger(L, -1);
@@ -941,7 +981,9 @@ static int luaModelInsertMix(lua_State *L)
         mix->curve.value = luaIntToSourceNumval(luaL_checkinteger(L, -1));
       }
       else if (!strcmp(key, "multiplex")) {
-        mix->mltpx = luaL_checkinteger(L, -1);
+        // Out of range values are treated as ADD (same as mixer and YAML load)
+        lua_Integer mltpx = luaL_checkinteger(L, -1);
+        mix->mltpx = (mltpx >= MLTPX_ADD && mltpx <= MLTPX_REPL) ? mltpx : MLTPX_ADD;
       }
       else if (!strcmp(key, "flightModes")) {
         mix->flightModes = luaL_checkinteger(L, -1);
@@ -971,6 +1013,7 @@ static int luaModelInsertMix(lua_State *L)
         mix->speedDown = luaL_checkinteger(L, -1);
       }
     }
+    luaCheckCurveRef(mix->curve);
   }
 
   return 0;
@@ -1072,7 +1115,9 @@ Set warning state for a switch
 2 = switch middle
 3 = switch down
 
-@retval nil when switch is a toggle or does not exist
+@retval boolean true when the warning state was set
+
+@retval nil when switch is a toggle or does not exist, or state is out of range
 
 @status current Introduced in 3.0.0
 */
@@ -1096,6 +1141,7 @@ static int luaModelSetSwitchWarning(lua_State *L)
 
   if (sw <= switchGetMaxAllSwitches() && SWITCH_WARNING_ALLOWED(sw) && newstate < 4) {
     g_model.setSwitchWarning(sw, newstate);
+    lua_pushboolean(L, true);
   }
   else {
     lua_pushnil(L);
@@ -1583,9 +1629,9 @@ Get servo parameters
 
 @retval table output parameters:
  * `name` (string) name
- * `min` (number) Minimum % * 10
- * `max` (number) Maximum % * 10
- * `offset` (number) Subtrim * 10
+ * `min` (number) Minimum % * 10, or source (>= 2048 or <= -2048)
+ * `max` (number) Maximum % * 10, or source (>= 2048 or <= -2048)
+ * `offset` (number) Subtrim * 10, or source (>= 2048 or <= -2048)
  * `ppmCenter` (number) offset from PPM Center. 0 = 1500
  * `symetrical` (number) linear Subtrim 0 = Off, 1 = On
  * `revert` (number) irection 0 = ­­­---, 1 = INV
@@ -1602,9 +1648,9 @@ static int luaModelGetOutput(lua_State *L)
     LimitData * limit = limitAddress(idx);
     lua_newtable(L);
     lua_pushtablenstring(L, "name", limit->name);
-    lua_pushtableinteger(L, "min", limit->min-1000);
-    lua_pushtableinteger(L, "max", limit->max+1000);
-    lua_pushtableinteger(L, "offset", limit->offset);
+    lua_pushtableinteger(L, "min", limitNumValToLuaInt(limit->min, -1000));
+    lua_pushtableinteger(L, "max", limitNumValToLuaInt(limit->max, 1000));
+    lua_pushtableinteger(L, "offset", limitNumValToLuaInt(limit->offset, 0));
     lua_pushtableinteger(L, "ppmCenter", limit->ppmCenter);
     lua_pushtableinteger(L, "symetrical", limit->symetrical);
     lua_pushtableinteger(L, "revert", limit->revert);
@@ -1646,13 +1692,13 @@ static int luaModelSetOutput(lua_State *L)
         strncpy(limit->name, name, sizeof(limit->name));
       }
       else if (!strcmp(key, "min")) {
-        limit->min = luaL_checkinteger(L, -1)+1000;
+        limit->min = luaIntToLimitNumVal(luaL_checkinteger(L, -1), -1000);
       }
       else if (!strcmp(key, "max")) {
-        limit->max = luaL_checkinteger(L, -1)-1000;
+        limit->max = luaIntToLimitNumVal(luaL_checkinteger(L, -1), 1000);
       }
       else if (!strcmp(key, "offset")) {
-        limit->offset = luaL_checkinteger(L, -1);
+        limit->offset = luaIntToLimitNumVal(luaL_checkinteger(L, -1), 0);
       }
       else if (!strcmp(key, "ppmCenter")) {
         limit->ppmCenter = luaL_checkinteger(L, -1);
@@ -1831,6 +1877,7 @@ Get Telemetry Sensor parameters
  * `unit` (number) See list of units in the appendix of the OpenTX Lua Reference Guide
  * `prec` (number) Number of decimals
  * `id`   (number) Only custom sensors
+ * `subId` (number) Only custom sensors
  * `instance` (number) Only custom sensors
  * `formula` (number) Only calculated sensors. 0 = Add etc. see list of formula choices in Companion popup
 
@@ -1848,6 +1895,7 @@ static int luaModelGetSensor(lua_State *L)
     lua_pushtableinteger(L, "prec", sensor.prec);
     if (sensor.type == TELEM_TYPE_CUSTOM) {
       lua_pushtableinteger(L, "id", sensor.id);
+      lua_pushtableinteger(L, "subId", sensor.subId);
       lua_pushtableinteger(L, "instance", sensor.instance);
     }
     else {
@@ -1858,6 +1906,118 @@ static int luaModelGetSensor(lua_State *L)
     lua_pushnil(L);
   }
   return 1;
+}
+
+/*luadoc
+@function model.setSensor(sensor, value)
+
+Set Telemetry Sensor parameters: edit a custom sensor, or create one in an
+empty sensor slot (its `name` empty in model.getSensor()), whether "Discover
+new sensors" is on or not. Tools use it to set up sensors whose identity the
+telemetry protocol can't give, e.g. Futaba S.BUS2 slots.
+
+@param sensor (unsigned number) sensor number (use 0 for sensor 1)
+
+@param value (table) sensor parameters:
+ * `name` (string) Name (up to 4 characters; a new sensor without one is
+   named after its `id`)
+ * `unit` (number) See list of units in the appendix of the OpenTX Lua
+   Reference Guide
+ * `prec` (number) Number of decimals, 0 to 2
+ * `id` (number), `subId` (number), `instance` (number) Identity, as the
+   telemetry protocol reports it
+
+@retval boolean true if the sensor was set, false if not (sensor number out
+of range, or a calculated sensor)
+
+@notice If a parameter is missing from the value, then that parameter remains
+unchanged. The sensor's last value is cleared.
+
+@status current Introduced in 3.0.0
+*/
+static int luaModelSetSensor(lua_State *L)
+{
+  unsigned int idx = luaL_checkinteger(L, 1);
+  luaL_checktype(L, 2, LUA_TTABLE);
+  if (idx >= MAX_TELEMETRY_SENSORS) {
+    lua_pushboolean(L, false);
+    return 1;
+  }
+
+  TelemetrySensor & sensor = g_model.telemetrySensors[idx];
+  bool isNew = !sensor.isAvailable();
+  if (!isNew && sensor.type != TELEM_TYPE_CUSTOM) {
+    lua_pushboolean(L, false);
+    return 1;
+  }
+
+  TelemetrySensor value = sensor;
+  if (isNew) {
+    memclear(&value, sizeof(value));
+    value.type = TELEM_TYPE_CUSTOM;
+  }
+  for (lua_pushnil(L); lua_next(L, 2); lua_pop(L, 1)) {
+    luaL_checktype(L, -2, LUA_TSTRING); // key is string
+    const char * key = luaL_checkstring(L, -2);
+    if (!strcmp(key, "name")) {
+      const char * name = luaL_checkstring(L, -1);
+      memclear(value.label, TELEM_LABEL_LEN);
+      strncpy(value.label, name, TELEM_LABEL_LEN);
+    }
+    else if (!strcmp(key, "unit")) {
+      value.unit = limit<int>(0, luaL_checkinteger(L, -1), UNIT_MAX);
+    }
+    else if (!strcmp(key, "prec")) {
+      value.prec = limit<int>(0, luaL_checkinteger(L, -1), 2);
+    }
+    else if (!strcmp(key, "id")) {
+      value.id = luaL_checkinteger(L, -1);
+    }
+    else if (!strcmp(key, "subId")) {
+      value.subId = luaL_checkinteger(L, -1);
+    }
+    else if (!strcmp(key, "instance")) {
+      value.instance = luaL_checkinteger(L, -1);
+    }
+  }
+
+  // A sensor needs a name (an empty one frees its slot): a new one without
+  // is named after its ID (as a discovered one), an existing one keeps its
+  if (!ZLEN(value.label)) {
+    if (isNew) {
+      TelemetrySensor named;
+      named.init(value.id);
+      memcpy(value.label, named.label, TELEM_LABEL_LEN);
+    }
+    else {
+      memcpy(value.label, sensor.label, TELEM_LABEL_LEN);
+    }
+  }
+  if (isNew) value.logs = true;  // as a discovered one
+
+  sensor = value;
+  telemetryItems[idx].clear();
+  storageDirty(EE_MODEL);
+  lua_pushboolean(L, true);
+  return 1;
+}
+
+/*luadoc
+@function model.deleteSensor(sensor)
+
+Delete a Telemetry Sensor, as on the model's telemetry page
+
+@param sensor (unsigned number) sensor number (use 0 for sensor 1)
+
+@status current Introduced in 3.0.0
+*/
+static int luaModelDeleteSensor(lua_State *L)
+{
+  unsigned int idx = luaL_checkinteger(L, 1);
+  if (idx < MAX_TELEMETRY_SENSORS) {
+    delTelemetryIndex(idx);
+  }
+  return 0;
 }
 
 /*luadoc
@@ -1891,12 +2051,12 @@ Get heli swash parameters
 @retval table with heli swash parameters:
 * `type` (number) 0=---, 1=120, 2=120X, 3=140, 4=90
 * `value` (number) swash ring value (normally 0)
-* 'collectiveSource' (number) source index
-* 'aileronSource' (number) source index
-* 'elevatorSource' (number) source index
-* 'collectiveWeight'(value) -100 to 100
-* 'aileronWeight' (value) -100 to 100
-* 'elevatorWeight' (value) -100 to 100
+* `collectiveSource` (number) source index
+* `aileronSource` (number) source index
+* `elevatorSource` (number) source index
+* `collectiveWeight`(value) -100 to 100
+* `aileronWeight` (value) -100 to 100
+* `elevatorWeight` (value) -100 to 100
 
  @status current Introduced in 2.8.0
 */
@@ -1963,6 +2123,189 @@ static int luaModelSetSwashRing(lua_State *L)
 }
 #endif // HELI
 
+static std::string getUDKey(lua_State *L)
+{
+  // generate user data key from supplied 'app' and 'key' values
+  // UD key = "app|key"
+
+  const char* a = luaL_checkstring(L, 1);
+  const char* k = luaL_checkstring(L, 2);
+
+  // App name and key are mandatory, and app name cannot contain '|'
+  // (used internally as the app/key separator)
+  if (a[0] == 0 || k[0] == 0 || strchr(a, '|') != nullptr) {
+    return "";
+  }
+
+  std::string s(a);
+  s += "|";
+  s += k;
+
+  return s;
+}
+
+/*luadoc
+@function model.getUserData(app, key)
+
+Get User Data value for given app + key
+
+@param app (string) name of Lua app / widget / script. App name cannot contain the '|' character.
+
+@param key (string) name of User Data entry
+
+@retval nil no User Data value defined
+
+@retval User Data value (string or number)
+
+@status current Introduced in 3.0.0
+*/
+static int luaGetUserData(lua_State *L)
+{
+  std::string s = getUDKey(L);
+
+  auto ud = g_model.getUserData(s.c_str());
+  if (ud) {
+    if (ud->type == UD_INT) {
+      lua_pushinteger(L, strtol(ud->value.c_str(), nullptr, 10));
+    } else if (ud->type == UD_FLOAT) {
+      lua_pushnumber(L, strtof(ud->value.c_str(), nullptr));
+    } else {
+      lua_pushlstring(L, ud->value.data(), ud->value.size());
+    }
+  }
+  else {
+    lua_pushnil(L);
+  }
+  return 1;
+}
+
+/*luadoc
+@function model.getAllUserData([app])
+
+Get a table of all User Data entries
+
+@param app (string) (optional) name of Lua app / widget / script. App name cannot contain the '|' character.
+
+@retval table of all User Data entries for the named app. If the app name is not supplied returns all entries.
+
+@status current Introduced in 3.0.0
+*/
+static int luaGetAllUserData(lua_State *L)
+{
+  // Increases stack by pushing an empty table so lua_gettop(L) checks below must check for >= 2 (not 1).
+  lua_newtable(L);
+
+  if (g_model.getUserDataCount() == 0) return 1;
+  if (lua_gettop(L) >= 2 && lua_type(L, 1) != LUA_TSTRING) return 1;
+
+  bool matchApp = false;
+  std::string s;
+  if (lua_gettop(L) >= 2) {
+    s = luaL_checkstring(L, 1);
+    // App name cannot contain '|' - no entry can match, since no app
+    // name stored via setUserData()/getUDKey() ever contains one either.
+    if (s.find('|') != std::string::npos) return 1;
+    s += "|";
+    matchApp = true;
+  }
+
+  for (int i = 0; i < g_model.getUserDataCount(); i += 1) {
+    auto ud = g_model.getUserData(i);
+    if (ud && !ud->key.empty()) {
+      std::string k = ud->key;
+      if (matchApp) {
+        if (k.rfind(s, 0) != 0)
+          continue;
+        k = k.substr(s.size(), k.size()-s.size());
+      }
+      if (ud->type == UD_INT) {
+        lua_pushtableinteger(L, k.c_str(), strtol(ud->value.c_str(), nullptr, 10));
+      } else if (ud->type == UD_FLOAT) {
+        lua_pushtablenumber(L, k.c_str(), strtof(ud->value.c_str(), nullptr));
+      } else {
+        // lua_pushtablestring() would truncate an embedded NUL byte.
+        lua_pushstring(L, k.c_str());
+        lua_pushlstring(L, ud->value.data(), ud->value.size());
+        lua_settable(L, -3);
+      }
+    }
+  }
+
+  return 1;
+}
+
+/*luadoc
+@function model.setUserData(app, key, value)
+
+Update User Data string for given app and key with new value.
+A new User Data entry will be created if the app + key is not found.
+
+@param app (string) name of Lua app / widget / script. App name cannot contain the '|' character.
+App and key names are stored as NUL-terminated C strings, so any embedded
+'\0' character - and everything after it - will be silently truncated.
+String values may contain embedded '\0' characters, except when the value
+is both longer than 255 bytes and contains one - such a value is
+truncated at the first '\0'.
+
+@param key (string) name of User Data entry
+
+@param value (string or number) value to save to User Data entry
+
+@retval boolean - true if user data was saved, false if save failed
+
+@status current Introduced in 3.0.0
+*/
+static int luaSetUserData(lua_State *L)
+{
+  if (lua_type(L, 3) != LUA_TSTRING && !lua_isnumber(L, 3)) {
+    // Fallback to trigger the standard Lua type error before allocating std::string
+    luaL_checkstring(L, 3);
+    return 0;
+  }
+
+  std::string s = getUDKey(L);
+
+  // App name and key are mandatory
+  if (s.empty()) {
+    lua_pushboolean(L, false);
+    return 1;
+  }
+
+  if (lua_type(L, 3) == LUA_TSTRING) {
+    size_t len;
+    const char* v = lua_tolstring(L, 3, &len);
+    lua_pushboolean(L, g_model.setUserData(s.c_str(), v, len));
+  } else if (lua_isinteger(L, 3)) {
+    int32_t n = luaL_checkinteger(L, 3);
+    lua_pushboolean(L, g_model.setUserData(s.c_str(), n));
+  } else {
+    float f = luaL_checknumber(L, 3);
+    lua_pushboolean(L, g_model.setUserData(s.c_str(), f));
+  }
+  return 1;
+}
+
+/*luadoc
+@function model.deleteUserData(app, key)
+
+Delete User Data entry for given app + key
+
+@param app (string) name of Lua app / widget / script. App name cannot contain the '|' character.
+
+@param key (string) name of User Data entry
+
+@retval none
+
+@status current Introduced in 3.0.0
+*/
+static int luaDeleteUserData(lua_State *L)
+{
+  std::string s = getUDKey(L);
+  if (!s.empty())
+    g_model.deleteUserData(s.c_str());
+  return 0;
+}
+
 extern "C" {
 LROT_BEGIN(modellib, NULL, 0)
   LROT_FUNCENTRY( getInfo, luaModelGetInfo )
@@ -2003,10 +2346,16 @@ LROT_BEGIN(modellib, NULL, 0)
   LROT_FUNCENTRY( setGlobalVariableDetails, luaModelSetGlobalVariableDetails )
 #endif
   LROT_FUNCENTRY( getSensor, luaModelGetSensor )
+  LROT_FUNCENTRY( setSensor, luaModelSetSensor )
+  LROT_FUNCENTRY( deleteSensor, luaModelDeleteSensor )
   LROT_FUNCENTRY( resetSensor, luaModelResetSensor )
 #if defined(HELI)
   LROT_FUNCENTRY( getSwashRing, luaModelGetSwashRing )
   LROT_FUNCENTRY( setSwashRing, luaModelSetSwashRing )
 #endif
+  LROT_FUNCENTRY( getUserData, luaGetUserData )
+  LROT_FUNCENTRY( getAllUserData, luaGetAllUserData )
+  LROT_FUNCENTRY( setUserData, luaSetUserData )
+  LROT_FUNCENTRY( deleteUserData, luaDeleteUserData )
 LROT_END(modellib, NULL, 0)
 }

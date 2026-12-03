@@ -36,6 +36,8 @@ class Messaging
     MENU_CHANGE_FILTER,
     REFRESH,
     REFRESH_OUTPUTS_WIDGET,
+    ON_CLOSE,
+    UPDATE_TIMER,
   };
 
   Messaging() {}

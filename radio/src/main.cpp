@@ -59,6 +59,9 @@ bool hpDetected = false;
 
 uint8_t currentBacklightBright = 0;
 uint8_t requiredBacklightBright = 0;
+#if defined(STATUS_LED_PWM)
+uint8_t requiredStatusLedBright = STATUS_LED_BRIGHT_MAX;
+#endif
 
 static bool _usbDisabled = false;
 
@@ -69,7 +72,7 @@ void closeUsbMenu()
 {
   if (_usbMenu && !usbPlugged()) {
     // USB has been unplugged meanwhile
-    _usbMenu->deleteLater();
+    _usbMenu->closeWindow();
   }
 }
 
@@ -79,7 +82,7 @@ void openUsbMenu()
 
   _usbMenu = new Menu();
 
-  _usbMenu->setCloseHandler([]() { _usbMenu = nullptr; });
+  _usbMenu->onClosing([=]() { _usbMenu = nullptr; });
 
   _usbMenu->setCancelHandler([]() {
     if (usbPlugged() && (getSelectedUsbMode() == USB_UNSELECTED_MODE)) {
@@ -164,6 +167,17 @@ class UsbSDConnected : public Window
 static UsbSDConnected* usbConnectedWindow = nullptr;
 #endif
 
+#if defined(STM32) && !defined(SIMU)
+// Model USB mode takes priority, falling back to the radio setting
+static uint8_t getModelUsbMode()
+{
+  uint8_t mode = g_model.usbMode == USBMODE_GLOBAL ? g_eeGeneral.USBMode
+                                                   : g_model.usbMode - 1;
+  // e.g. serial selected on a target without USB serial
+  return mode > USB_MAX_MODE ? USB_UNSELECTED_MODE : mode;
+}
+#endif
+
 void handleUsbConnection()
 {
 #if (defined(STM32) || defined(ESP_PLATFORM)) && !defined(SIMU)
@@ -202,10 +216,11 @@ void handleUsbConnection()
     if (!_usbDisabled && !usbStarted() && plugged) {
   #endif
     if (getSelectedUsbMode() == USB_UNSELECTED_MODE) {
-      if (g_eeGeneral.USBMode == USB_UNSELECTED_MODE) {
+      uint8_t usbMode = getModelUsbMode();
+      if (usbMode == USB_UNSELECTED_MODE) {
         openUsbMenu();
       } else {
-        setSelectedUsbMode(g_eeGeneral.USBMode);
+        setSelectedUsbMode(usbMode);
       }
     }
 
@@ -254,6 +269,39 @@ void handleUsbConnection()
         }
       }
     }
+  }
+
+  if (usbStarted() && !usbPlugged()) {
+    usbStop();
+    TRACE("USB stopped");
+    if (getSelectedUsbMode() == USB_MASS_STORAGE_MODE) {
+#if defined(COLORLCD)
+      if (usbConnectedWindow) {
+        usbConnectedWindow->closeWindow();
+        usbConnectedWindow = nullptr;
+      }
+      // In case the SD card is removed during the session
+      if (!SD_CARD_PRESENT()) {
+        // Blocks until shutdown or SD card inserted
+        auto w = drawFatalErrorScreen(STR_NO_SDCARD);
+        MainWindow::instance()->blockUntilClose(true, []() {
+          return SD_CARD_PRESENT();
+        }, true);
+        w->closeWindow();
+      }
+      edgeTxResume();
+#else
+      edgeTxResume();
+      pushEvent(EVT_ENTRY);
+#endif
+    }
+#if defined(USB_SERIAL_AVAILABLE)
+    else if (getSelectedUsbMode() == USB_SERIAL_MODE) {
+      serialStop(SP_VCP);
+    }
+#endif
+    TRACE("reset selected USB mode");
+    setSelectedUsbMode(USB_UNSELECTED_MODE);
   }
 #endif  // (defined(STM32) || defined(ESP_PLATFORM)) && !defined(SIMU)
 }
@@ -566,6 +614,8 @@ void guiMain(event_t evt)
 // from logs.cpp
 void initLoggingTimer();
 
+__attribute__((weak)) void customUIActions() {}
+
 void perMain()
 {
   DEBUG_TIMER_START(debugTimerPerMain1);
@@ -588,6 +638,9 @@ void perMain()
   DEBUG_TIMER_STOP(debugTimerPerMain1);
 
   checkBacklight();
+#if defined(STATUS_LED_COLORS)
+  checkStatusLed();
+#endif
 
 #if defined(USE_HATS_AS_KEYS)
   checkHatsAsKeys();
@@ -652,6 +705,10 @@ void perMain()
 #if defined(GUI)
   DEBUG_TIMER_START(debugTimerGuiMain);
 #if defined(COLORLCD)
+
+  // Radio specific UI actions
+  customUIActions();
+
   guiMain(0);
 #else
   guiMain(evt);

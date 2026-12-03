@@ -73,20 +73,20 @@ static void storageEraseAll()
 {
   TRACE("storageEraseAll");
 
+  // g_eeGeneral was zeroed, so restore display defaults
 #if defined(COLORLCD)
   // the theme has not been loaded before
   ThemePersistance::instance()->loadDefaultTheme();
+  g_eeGeneral.blOffBright = 20;
+#elif defined(LCD_CONTRAST_DEFAULT)
+  g_eeGeneral.contrast = LCD_CONTRAST_DEFAULT;
 #endif
 
   // Init backlight mode before entering alert screens
   requiredBacklightBright = BACKLIGHT_FORCED_ON;
 
-#if defined(PCBHORUS)
-  g_eeGeneral.blOffBright = 20;
-#endif
-
   ALERT(STR_STORAGE_WARNING, STR_BAD_RADIO_DATA, AU_BAD_RADIODATA);
-  RAISE_ALERT(STR_STORAGE_WARNING, STR_STORAGE_FORMAT, STR_PRESS_ANY_KEY_TO_SKIP, AU_NONE);
+  ALERT(STR_STORAGE_WARNING, STR_STORAGE_FORMAT, AU_NONE);
 
   storageFormat();
   forceSave();
@@ -124,7 +124,7 @@ void storageCheck(bool immediately)
   if (storageDirtyMsk & EE_LABELS) {
     if (retryLabelsCount < retryLimit) {
       TRACE("SD card write labels");
-      const char * error = modelslist.save();
+      const char * error = modelCellManager.save();
       if (error) {
         TRACE("writeLabels error=%s", error);
         retryLabelsCount += 1;
@@ -150,7 +150,7 @@ void storageCheck(bool immediately)
       TRACE("SD card write model settings");
       const char * error = writeModel();
 #if defined(STORAGE_MODELSLIST)
-      modelslist.updateCurrentModelCell();
+      modelCellManager.updateCurrentModelCell();
 #endif
       if (error) {
         TRACE("writeModel error=%s", error);
@@ -219,7 +219,7 @@ void storageReadAll()
 #if defined(STORAGE_MODELSLIST)
   // Wipe models list in case
   // it's being reloaded after USB connection
-  modelslist.clear();
+  modelCellManager.clear();
 #endif
 
   // Some radio defaults overriden by config loading:
@@ -290,7 +290,7 @@ void storageReadAll()
 
 #if defined(STORAGE_MODELSLIST)
   // and reload the list
-  modelslist.load();
+  modelCellManager.load();
 
   // Current model filename is empty...
   // Let's fix it!

@@ -163,6 +163,13 @@ const char * loadRadioSettingsYaml(bool checks)
         ALERT(STR_STORAGE_WARNING, p == NULL ? STR_RADIO_DATA_RECOVERED : STR_RADIO_DATA_UNRECOVERABLE, AU_BAD_RADIODATA);
       }
     }
+
+    if ((p == NULL) && g_eeGeneral.manuallyEdited) {
+      // manuallyEdited only applies to the file just read (e.g. a valid
+      // checksum written by an external tool); never carry it into RAM
+      g_eeGeneral.manuallyEdited = 0;
+      storageDirty(EE_GENERAL);
+    }
     return p;
 }
 
@@ -294,8 +301,9 @@ const char * writeGeneralSettings()
     TRACE("YAML radio settings writer");
     uint16_t file_checksum = 0;
 
-    YamlFileChecksum(get_radiodata_nodes(), (uint8_t*)&g_eeGeneral, &file_checksum);
+    // Clear before computing the checksum so it covers the bytes actually written
     g_eeGeneral.manuallyEdited = false;
+    YamlFileChecksum(get_radiodata_nodes(), (uint8_t*)&g_eeGeneral, &file_checksum);
 
     const char *p = writeFileYaml(RADIO_SETTINGS_TMPFILE_YAML_PATH, get_radiodata_nodes(),
                          (uint8_t*)&g_eeGeneral, file_checksum);
@@ -350,6 +358,7 @@ const char * readModelYaml(const char * filename, uint8_t * buffer, uint32_t siz
 #if defined(COLORLCD)
       g_model.resetScreenData();
 #endif
+      g_model.clearUserData();
       auto md = reinterpret_cast<ModelData*>(buffer);
 #if defined(FLIGHT_MODES) && defined(GVARS)
       // reset GVars to default values
@@ -409,7 +418,9 @@ void getModelNumberStr(uint8_t idx, char* model_idx)
 const char * writeModel()
 {
 #if defined(STORAGE_MODELSLIST)
-  return writeModelYaml(g_eeGeneral.currModelFilename);
+  auto rv = writeModelYaml(g_eeGeneral.currModelFilename);
+  modelCellManager.getCurrentModel()->updateFinfoHash();
+  return rv;
 #else
   char fname[MODELIDX_STRLEN + sizeof(YAML_EXT)];
   getModelNumberStr(g_eeGeneral.currModel, fname);

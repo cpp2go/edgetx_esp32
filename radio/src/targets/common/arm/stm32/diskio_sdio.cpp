@@ -199,8 +199,10 @@ static void _sd_sdio_clk_enable(SD_SDIO_TypeDef* periph)
 #if defined(SDMMC1)
   if (periph == SDMMC1) {
     __HAL_RCC_SDMMC1_CLK_ENABLE();
+#if defined(SDMMC2)
   } else if(periph == SDMMC2) {
     __HAL_RCC_SDMMC2_CLK_ENABLE();
+#endif
   }
 #else
   (void)periph;
@@ -274,7 +276,11 @@ static DSTATUS sdio_initialize(BYTE lun)
 {
 #if defined(SD2_PRESENT_GPIO)
   /* Define active SD */
-  if (gpio_read(SD2_PRESENT_GPIO) == 0) {
+  // SD_SDIO2_ONLY: no internal SDMMC1 to fall back to, always use the reader
+#if !defined(SD_SDIO2_ONLY)
+  if (gpio_read(SD2_PRESENT_GPIO) == 0)
+#endif
+  {
     currentSD.periph = SDMMC2;
     currentSD.D0 = SD2_SDIO_PIN_D0;
     currentSD.AF_D0 = SD2_SDIO_AF_D0;
@@ -391,7 +397,12 @@ static DSTATUS sdio_status(BYTE lun)
 {
   DSTATUS stat = RES_OK;
 
-#if defined(SD2_PRESENT_GPIO)
+#if defined(SD_SDIO2_ONLY)
+  // Single SDMMC2 reader: card-detect is just the present pin
+  if (gpio_read(SD2_PRESENT_GPIO)) {
+    stat |= STA_NODISK;
+  }
+#elif defined(SD2_PRESENT_GPIO)
   if (currentSD.periph == SDMMC2 && gpio_read(SD2_PRESENT_GPIO)) {
     stat |= STA_NODISK;
   }
@@ -408,7 +419,7 @@ static DRESULT _read_dma(BYTE* buff, DWORD sector, UINT count)
 {
   ReadStatus = 0;
 
-#if __CORTEX_M >= 0x07
+#if __CORTEX_M >= 0x07 && !defined(STM32H5)
   SCB_CleanInvalidateDCache_by_Addr(buff, count * 512);
 #endif
 
@@ -464,7 +475,7 @@ static DRESULT sdio_read(BYTE lun, BYTE * buff, DWORD sector, UINT count)
 
 static DRESULT _write_dma(const BYTE *buff, DWORD sector, UINT count)
 {
-#if __CORTEX_M >= 0x07
+#if __CORTEX_M >= 0x07 && !defined(STM32H5)
   SCB_CleanDCache_by_Addr((void *)buff, count * 512);
 #endif
 

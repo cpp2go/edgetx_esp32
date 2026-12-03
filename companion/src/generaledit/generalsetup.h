@@ -48,10 +48,16 @@ class GeneralSetupPanel : public GeneralPanel
     void on_OFFBright_SB_editingFinished();
     void on_brightCtrl_CB_currentIndexChanged(int index);
     void on_volumeCtrl_CB_currentIndexChanged(int index);
+    void on_statusLedBright_SB_editingFinished();
+    void on_statusLedCtrl_CB_currentIndexChanged(int index);
+    void on_statusLedError_CB_currentIndexChanged(int index);
+    void on_statusLedReady_CB_currentIndexChanged(int index);
+    void on_statusLedEmit_CB_currentIndexChanged(int index);
     void on_countrycode_CB_currentIndexChanged(int index);
     void on_units_CB_currentIndexChanged(int index);
     void on_ppm_units_CB_currentIndexChanged(int index);
     void on_faimode_CB_stateChanged(int );
+    void on_rotEncMode_CB_currentIndexChanged(int index);
     void on_speakerPitchSB_editingFinished();
     void on_timezoneLE_textEdited(const QString &text);
     void on_adjustRTC_stateChanged(int);
@@ -113,6 +119,7 @@ class GeneralSetupPanel : public GeneralPanel
     void showLabelSelectOptions();
 
     void setValues();
+    void populateRotEncModeCB();
     void populateVoiceLangCB(QComboBox* b, const char* currLang);
     void populateTextLangCB(QComboBox* b, const char* currLang, bool isColor);
     void updateVarioPitchRange();
