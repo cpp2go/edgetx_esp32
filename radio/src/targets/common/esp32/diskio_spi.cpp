@@ -39,7 +39,10 @@
 //      D3 = GPIO42 (see SDMMC_* in the target board.h). Slot 0 uses the fixed
 //      IO-MUX pin mapping, so no GPIOs need to be passed to the host driver.
 //
-//  * otherwise (ESP32-S3 / ESP32-S31): SD card in SPI mode (SDSPI_* pins).
+//    The ESP32-S31 board likewise uses its dedicated SDIO pads (SDIO_DATA0..3,
+//    SDIO_CLK, SDIO_CMD) in 4-bit mode on slot 0.
+//
+//  * otherwise (ESP32-S3): SD card in SPI mode (SDSPI_* pins).
 
 static bool card_present = false;
 static sdmmc_card_t sdcard;
@@ -60,7 +63,6 @@ static DSTATUS sdcard_spi_initialize(BYTE lun)
             sdmmc_slot_config_t slot_config = SDMMC_SLOT_CONFIG_DEFAULT();
             slot_config.width = 4;
             slot_config.flags = 0;  // TF slot has its own pull-ups
-
             // ESP32-P4 has a single SDMMC host controller. On this board it is
             // already claimed by ESP-Hosted (the SDIO WiFi link, started from a
             // constructor that runs before app_main) using slot 1. Since
@@ -94,7 +96,7 @@ static DSTATUS sdcard_spi_initialize(BYTE lun)
     return card_present ? 0 : (STA_NODISK | STA_NOINIT);
 }
 
-#else  // SPI-mode SD card (ESP32-S3 / ESP32-S31)
+#else  // SPI-mode SD card (ESP32-S3)
 
 static bool spi_bus_initialized = false;
 static sdmmc_host_t config = SDSPI_HOST_DEFAULT();

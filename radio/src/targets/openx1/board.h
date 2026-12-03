@@ -34,9 +34,6 @@
 #define LUA_MEM_EXTRA_MAX               (2 MB)    // max allowed memory usage for Lua bitmaps (in bytes)
 #define LUA_MEM_MAX                     (6 MB)    // max allowed memory usage for complete Lua  (in bytes), 0 means unlimited
 
-#define PERI1_FREQUENCY               30000000
-#define PERI2_FREQUENCY               60000000
-
 // Board driver
 void boardInit();
 void boardOff();
@@ -98,8 +95,9 @@ SD_CS   7
 // (`idf.py set-target <chip>`; see esp32_build/README.md):
 //   - ESP32-P4   : OSPTEK P4C5 dev board (MIPI-DSI display, ES8311 codec,
 //                  SDMMC TF slot).  This is the default / bring-up target.
-//   - ESP32-S31  : native I80 8-bit LCD, plain I2S DAC, SPI-mode SD card.
-//   - ESP32-S3   : same board layout as the S31 (legacy openx1 board).
+//   - ESP32-S31  : native I80 16-bit parallel LCD, plain I2S DAC, TF card on
+//                  SDIO (SDMMC 4-bit).
+//   - ESP32-S3   : legacy openx1 board (I80 8-bit LCD, SPI-mode SD card).
 // Peripheral instance numbers (I2C/SPI/UART ports) are shared and defined once
 // after the per-chip pin blocks.
 // ---------------------------------------------------------------------------
@@ -140,14 +138,43 @@ SD_CS   7
 // logs per-channel peak/RMS every second for ~20 s so the mic can be verified.
 #define OPENX1_MIC_SELFTEST
 
-#else  // ESP32-S31 / ESP32-S3: openx1 board layout (no ES8311, SPI-mode SD)
+#elif CONFIG_IDF_TARGET_ESP32S31
 
-#if CONFIG_IDF_TARGET_ESP32S31
-// TODO(openx1-s31): the ESP32-S31 pin numbers are seeded from the ESP32-S3
-// layout. VERIFY AND CORRECT EACH ONE against the ESP32-S31 board schematic
-// before flashing S31 hardware. The LCD bus pins are configured separately in
-// sdkconfig.defaults.esp32s31 (CONFIG_LV_TFT_MCU_*).
-#endif
+// ESP32-S31 openx1 board: 16-bit parallel (I80) LCD, TF card on SDIO (SDMMC,
+// 4-bit), plain I2S DAC (no ES8311 codec).
+//
+// Pin assignments taken from the ESP32-S31NRV32 (U16) schematic. Net names are
+// from the MCU's point of view (xxx_TX = MCU transmit).
+//
+// LCD (16-bit I80), configured in sdkconfig.defaults.esp32s31:
+//   CS=GPIO5 RS(DC)=GPIO6 WR=GPIO7
+//   D0..D2=GPIO9..11  D3..D10=GPIO12..19
+//   D11=MTMS(GPIO57) D12=MTDI(GPIO56) D13=MTCK(GPIO55) D14=MTDO(GPIO54)
+//   D15=GPIO53
+// TF card: dedicated SDIO pins (SDIO_DATA0..3 / SDIO_CLK / SDIO_CMD, fixed
+//   IO-MUX pads, no GPIO numbers needed).
+// NOTE: GPIO54..57 for the MTDO/MTCK/MTDI/MTMS pads are inferred from the pin
+// order (GPIO53 and GPIO58 bound them) - confirm against the S31 datasheet.
+#define TOUCH_IRQ           GPIO_NUM_52  // TOUCH_INT
+#define I2C_0_SCL           GPIO_NUM_0   // SCL (XTAL_32K_N pad)
+#define I2C_0_SDA           GPIO_NUM_1   // SDA (XTAL_32K_P pad)
+#define BACKLITE_PIN        GPIO_NUM_8   // LED_ON
+#define FLYSKY_UART_RX_PIN  GPIO_NUM_46  // GIMBAL_RX
+#define FLYSKY_UART_TX_PIN  GPIO_NUM_47  // GIMBAL_TX
+#define INTMOD_ESP_UART_TX  GPIO_NUM_49  // INTMOD_TX
+#define INTMOD_ESP_UART_RX  GPIO_NUM_48  // INTMOD_RX
+#define EXTMOD_UART_TX      GPIO_NUM_51  // EXTMOD_TX
+#define EXTMOD_UART_RX      GPIO_NUM_50  // EXTMOD_RX
+
+// TF card on SDIO: SDMMC slot 0, 4-bit mode (fixed SDIO pads).
+#define SD_SDMMC_HOST       1
+
+// Audio: plain I2S to the amplifier (3-wire, no codec / MCLK / mic)
+#define I2S_DOUT            GPIO_NUM_2   // SPK_DIN
+#define I2S_BCLK            GPIO_NUM_3   // SPK_BCLK
+#define I2S_LRCLK           GPIO_NUM_4   // SPK_LRCLK
+
+#else  // ESP32-S3: legacy openx1 board layout (8-bit LCD, SPI-mode SD)
 
 #define TOUCH_IRQ           GPIO_NUM_38
 #define I2C_0_SCL           GPIO_NUM_40

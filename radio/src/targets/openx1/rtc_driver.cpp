@@ -19,7 +19,11 @@
  */
 
 #include "edgetx.h"
+#include "rtc.h"
 #include "esp_rtc_time.h"
+
+// filltm() is defined in rtc.cpp but not declared in rtc.h
+gtime_t filltm(const gtime_t * t, struct gtm * tp);
 #include "nvs_flash.h"
 
 #include <string.h>
@@ -83,7 +87,7 @@ static void rtc_sync_system_clock(gtime_t epoch)
   settimeofday(&tv, nullptr);
 }
 
-void rtcSetTime(const struct gtm * t)
+void rtcDriverSetTime(const struct gtm * t)
 {
   gtime_t epoch = gmktime((struct gtm *)t);
   TRACE("rtcSetTime %d/%d/%d %d:%d:%d -> %ld",
@@ -98,10 +102,40 @@ void rtcSetTime(const struct gtm * t)
   rtc_sync_system_clock(epoch);
 }
 
+uint16_t rtcGetTimeMs(struct gtm * t)
+{
+  rtc_sync_t sync;
+  rtc_sync_load(&sync);
+
+  int64_t delta_us = 0;
+  gtime_t epoch;
+  if (sync.rtc_us > 0 && sync.epoch > 0) {
+    delta_us = (int64_t)esp_rtc_get_time_us() - sync.rtc_us;
+    if (delta_us < 0) {
+      // RTC counter was reset (full power loss w/o VBAT): keep last epoch.
+      delta_us = 0;
+    }
+    epoch = (gtime_t)(sync.epoch + delta_us / 1000000LL);
+  } else {
+    epoch = g_rtcTime;
+  }
+
+  filltm(&epoch, t);
+  return (uint16_t)((delta_us % 1000000LL) / 1000);
+}
+
 void rtcGetTime(struct gtm * t)
 {
-  gettime(t);
+  rtcGetTimeMs(t);
 }
+
+// The ESP32 internal RTC has no smooth-calibration hardware; use no-op
+// stubs (same as the STM32 fallback when RTC_CALR_CALM is unavailable).
+int32_t rtcGetCalibration() { return 0; }
+void rtcSetCalibration(int32_t units) { (void)units; }
+gtime_t rtcGetCalibrationRef() { return 0; }
+void rtcSetCalibrationRef(gtime_t t) { (void)t; }
+void rtcClearCalibrationRef() {}
 
 void rtcInit()
 {

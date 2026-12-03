@@ -81,7 +81,7 @@ if(INTERNAL_MODULE_MULTI OR EXTERNAL_MODULE_MULTI)
   option(MULTIMODULE "DIY Multiprotocol TX Module (https://github.com/pascallanger/DIY-Multiprotocol-TX-Module)" ON)
 
   add_definitions(-DMULTIMODULE)
-  set(SRC ${SRC} pulses/multi.cpp telemetry/spektrum.cpp telemetry/hitec.cpp telemetry/hott.cpp telemetry/mlink.cpp telemetry/multi.cpp io/multi_firmware_update.cpp)
+  set(SRC ${SRC} pulses/multi.cpp telemetry/spektrum.cpp telemetry/hitec.cpp telemetry/hott.cpp telemetry/mlink.cpp telemetry/futaba.cpp telemetry/multi.cpp io/multi_firmware_update.cpp)
 endif()
 
 option(ALL_LANGUAGES "Enable runtime language selection" ON)

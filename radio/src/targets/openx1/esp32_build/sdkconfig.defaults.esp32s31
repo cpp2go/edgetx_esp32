@@ -1,15 +1,47 @@
-# ESP32-S31: native WiFi + Bluetooth, native I80 LCD, SPI-mode SD card
+# ESP32-S31: native WiFi + Bluetooth, 16-bit parallel (I80) LCD, TF card on SDIO
 #
 # Applied on top of sdkconfig.defaults (common) when building with
 #   idf.py set-target esp32s31
-# The common file already selects the ILI9488 8-bit MCU (I80) display and the
-# FT6x06 I2C touch controller used by this board layout (same as ESP32-S3).
+# The common file selects the ILI9488 MCU (I80) display and the FT6x06 I2C touch
+# controller; this file widens the LCD bus to 16 bits and overrides its pins.
 #
 # NOTE: requires an ESP-IDF release that lists `esp32s31` in its supported
 # targets (IDF v6.0.1 only ships a partial S31 HAL and cannot build it yet).
-# Re-check the PSRAM options below against the S31 Kconfig once available.
+# Re-check the options below against the S31 Kconfig once available.
 
-# PSRAM
+# --- LCD: 16-bit parallel (I80) bus -----------------------------------------
+# Overrides the common 8-bit setting.
+# CONFIG_LV_TFT_MCU_BUS_WIDTH_8 is not set
+CONFIG_LV_TFT_MCU_BUS_WIDTH_16=y
+
+# Pins from the ESP32-S31NRV32 schematic (see board.h).
+# D11..D14 are the MTMS/MTDI/MTCK/MTDO pads = GPIO57/56/55/54 (inferred from
+# pin order; confirm against the S31 datasheet).
+CONFIG_LV_TFT_MCU_RST_NUM=-1
+CONFIG_LV_TFT_MCU_CS_NUM=5
+CONFIG_LV_TFT_MCU_DC_NUM=6
+CONFIG_LV_TFT_MCU_WR_NUM=7
+CONFIG_LV_TFT_MCU_DATA0=9
+CONFIG_LV_TFT_MCU_DATA1=10
+CONFIG_LV_TFT_MCU_DATA2=11
+CONFIG_LV_TFT_MCU_DATA3=12
+CONFIG_LV_TFT_MCU_DATA4=13
+CONFIG_LV_TFT_MCU_DATA5=14
+CONFIG_LV_TFT_MCU_DATA6=15
+CONFIG_LV_TFT_MCU_DATA7=16
+CONFIG_LV_TFT_MCU_DATA8=17
+CONFIG_LV_TFT_MCU_DATA9=18
+CONFIG_LV_TFT_MCU_DATA10=19
+CONFIG_LV_TFT_MCU_DATA11=57
+CONFIG_LV_TFT_MCU_DATA12=56
+CONFIG_LV_TFT_MCU_DATA13=55
+CONFIG_LV_TFT_MCU_DATA14=54
+CONFIG_LV_TFT_MCU_DATA15=53
+
+# Backlight (LED_ON)
+CONFIG_LV_DISP_PIN_BCKL=8
+
+# --- PSRAM ------------------------------------------------------------------
 # TODO(openx1-s31): select the S31 PSRAM mode / speed that matches the fitted
 # PSRAM part (the S3 uses octal @ 80 MHz) once the S31 Kconfig is available.
 CONFIG_SPIRAM=y
