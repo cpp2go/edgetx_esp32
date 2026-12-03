@@ -26,18 +26,29 @@
 #include "driver/sdmmc_host.h"
 #include "driver/sdmmc_defs.h"
 #include "sdmmc_cmd.h"
+#if !defined(SD_SDMMC_HOST)
+#include "driver/sdspi_host.h"
+#include "driver/spi_common.h"
+#endif
 
-// SD card on the OSPTEK P4C5 dev board TF slot is wired to the SDMMC
-// controller (slot 0, 4-bit) on the module's SD1 pads:
-//   CLK = GPIO43, CMD = GPIO44, D0 = GPIO39, D1 = GPIO40, D2 = GPIO41,
-//   D3 = GPIO42 (see SDMMC_* in the target board.h). Slot 0 uses the fixed
-//   IO-MUX pin mapping, so no GPIOs need to be passed to the host driver.
+// Two SD card back-ends, selected by the target board.h:
+//
+//  * SD_SDMMC_HOST defined (ESP32-P4, OSPTEK P4C5 dev board): the TF slot is
+//    wired to the SDMMC controller (slot 0, 4-bit) on the module's SD1 pads:
+//      CLK = GPIO43, CMD = GPIO44, D0 = GPIO39, D1 = GPIO40, D2 = GPIO41,
+//      D3 = GPIO42 (see SDMMC_* in the target board.h). Slot 0 uses the fixed
+//      IO-MUX pin mapping, so no GPIOs need to be passed to the host driver.
+//
+//  * otherwise (ESP32-S3 / ESP32-S31): SD card in SPI mode (SDSPI_* pins).
 
 static bool card_present = false;
-static bool sdmmc_host_initialized = false;
-static sdmmc_host_t config = SDMMC_HOST_DEFAULT();
 static sdmmc_card_t sdcard;
 static sdmmc_card_t* card = &sdcard;
+
+#if defined(SD_SDMMC_HOST)
+
+static bool sdmmc_host_initialized = false;
+static sdmmc_host_t config = SDMMC_HOST_DEFAULT();
 
 static DSTATUS sdcard_spi_initialize(BYTE lun)
 {
@@ -82,6 +93,73 @@ static DSTATUS sdcard_spi_initialize(BYTE lun)
     // Return STA_NODISK|STA_NOINIT when no card so f_mount returns FR_NOT_READY cleanly.
     return card_present ? 0 : (STA_NODISK | STA_NOINIT);
 }
+
+#else  // SPI-mode SD card (ESP32-S3 / ESP32-S31)
+
+static bool spi_bus_initialized = false;
+static sdmmc_host_t config = SDSPI_HOST_DEFAULT();
+static sdspi_dev_handle_t handle;
+static sdspi_device_config_t dev_config = SDSPI_DEVICE_CONFIG_DEFAULT();
+
+// SDSPI clock. SDSPI_HOST_DEFAULT() (SDMMC_FREQ_DEFAULT = 20 MHz) is what this
+// board has always run at. SDMMC_FREQ_HIGHSPEED (40 MHz) passes card init but
+// block reads then fail with CRC/timeout errors on this wiring, which shows up
+// as an unreadable SD card. Only override SDCARD_SPI_FREQ_KHZ after proving a
+// specific card/board combination is stable at high speed.
+#ifndef SDCARD_SPI_FREQ_KHZ
+#define SDCARD_SPI_FREQ_KHZ SDMMC_FREQ_DEFAULT
+#endif
+
+static bool sdcard_spi_try_init(int freq_khz)
+{
+    config.max_freq_khz = freq_khz;
+    config.slot = handle;
+    return sdmmc_card_init(&config, card) == 0;
+}
+
+static DSTATUS sdcard_spi_initialize(BYTE lun)
+{
+    if (!card_present) {
+#ifdef SD_DEDICATED_SPI
+        if (!spi_bus_initialized) {
+            spi_bus_config_t bus_config = {};
+            bus_config.mosi_io_num = SDSPI_MOSI;
+            bus_config.miso_io_num = SDSPI_MISO;
+            bus_config.sclk_io_num = SDSPI_CLK;
+            bus_config.quadwp_io_num = -1;
+            bus_config.quadhd_io_num = -1;
+            // Allow multi-sector DMA bursts (default is often too small).
+            bus_config.max_transfer_sz = 16 * 512;
+            config.slot = SD_SPI_HOST;
+            if (spi_bus_initialize((spi_host_device_t)config.slot, &bus_config, SPI_DMA_CH_AUTO) != ESP_OK) {
+                return STA_NOINIT;
+            }
+            spi_bus_initialized = true;
+        } else {
+            // SPI bus already initialized; restore host slot id before reuse.
+            config.slot = SD_SPI_HOST;
+        }
+#endif
+        dev_config.host_id = (spi_host_device_t)config.slot;
+        dev_config.gpio_cs = SDCARD_CS_GPIO;
+        sdspi_host_init();
+        if (sdspi_host_init_device(&dev_config, &handle) != ESP_OK) {
+            sdspi_host_deinit();
+            return STA_NODISK | STA_NOINIT;
+        }
+
+        if (sdcard_spi_try_init(SDCARD_SPI_FREQ_KHZ)) {
+            card_present = true;
+        } else {
+            sdspi_host_remove_device(handle);
+            sdspi_host_deinit();
+        }
+    }
+    // Return STA_NODISK|STA_NOINIT when no card so f_mount returns FR_NOT_READY cleanly.
+    return card_present ? 0 : (STA_NODISK | STA_NOINIT);
+}
+
+#endif  // SD_SDMMC_HOST
 
 static DSTATUS sdcard_spi_status(BYTE lun)
 {

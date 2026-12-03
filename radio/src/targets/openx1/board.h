@@ -91,22 +91,24 @@ SD_CS   7
  *   Display / Touch : MIPI-DSI dedicated pins; ST7123 on I2C0 above
  */
 
-#define I2C_MASTER_NUM I2C_NUM_0
+// ---------------------------------------------------------------------------
+// Physical GPIO pin assignments (chip-specific)
+//
+// The openx1 firmware can be built for three SoCs, selected by the IDF target
+// (`idf.py set-target <chip>`; see esp32_build/README.md):
+//   - ESP32-P4   : OSPTEK P4C5 dev board (MIPI-DSI display, ES8311 codec,
+//                  SDMMC TF slot).  This is the default / bring-up target.
+//   - ESP32-S31  : native I80 8-bit LCD, plain I2S DAC, SPI-mode SD card.
+//   - ESP32-S3   : same board layout as the S31 (legacy openx1 board).
+// Peripheral instance numbers (I2C/SPI/UART ports) are shared and defined once
+// after the per-chip pin blocks.
+// ---------------------------------------------------------------------------
+#if CONFIG_IDF_TARGET_ESP32P4
+
 #define I2C_0_SCL GPIO_NUM_8
 #define I2C_0_SDA GPIO_NUM_7
 
 #define BACKLITE_PIN GPIO_NUM_20
-
-#define USE_RMT -1
-#if CONFIG_ESP_CONSOLE_UART_NUM == 0
-#define FLYSKY_UART_PORT USE_RMT
-#define EXTMOD_UART_PORT UART_NUM_1
-#define INTMOD_UART_PORT UART_NUM_2
-#else
-#define FLYSKY_UART_PORT UART_NUM_0
-#define EXTMOD_UART_PORT UART_NUM_1
-#define INTMOD_UART_PORT UART_NUM_2
-#endif
 
 #define FLYSKY_UART_RX_PIN GPIO_NUM_41  // GIMBLE_TX
 #define FLYSKY_UART_TX_PIN GPIO_NUM_42  // GIMBLE_RX
@@ -137,6 +139,55 @@ SD_CS   7
 // Bring-up: enable the ES8311 ADC (MEMS mic) capture self-test. After boot it
 // logs per-channel peak/RMS every second for ~20 s so the mic can be verified.
 #define OPENX1_MIC_SELFTEST
+
+#else  // ESP32-S31 / ESP32-S3: openx1 board layout (no ES8311, SPI-mode SD)
+
+#if CONFIG_IDF_TARGET_ESP32S31
+// TODO(openx1-s31): the ESP32-S31 pin numbers are seeded from the ESP32-S3
+// layout. VERIFY AND CORRECT EACH ONE against the ESP32-S31 board schematic
+// before flashing S31 hardware. The LCD bus pins are configured separately in
+// sdkconfig.defaults.esp32s31 (CONFIG_LV_TFT_MCU_*).
+#endif
+
+#define TOUCH_IRQ           GPIO_NUM_38
+#define I2C_0_SCL           GPIO_NUM_40
+#define I2C_0_SDA           GPIO_NUM_39
+#define BACKLITE_PIN        GPIO_NUM_45
+#define FLYSKY_UART_RX_PIN  GPIO_NUM_41  // GIMBLE_RX
+#define FLYSKY_UART_TX_PIN  GPIO_NUM_42  // GIMBLE_TX
+#define INTMOD_ESP_UART_TX  GPIO_NUM_2   // INTMOD_TX
+#define INTMOD_ESP_UART_RX  GPIO_NUM_1   // INTMOD_RX
+#define EXTMOD_UART_TX      GPIO_NUM_15  // EXTMOD_TX
+#define EXTMOD_UART_RX      GPIO_NUM_8   // EXTMOD_RX
+
+// SD card in SPI mode on a dedicated SPI host
+#define SDSPI_CLK           GPIO_NUM_5
+#define SDSPI_MOSI          GPIO_NUM_6
+#define SDSPI_MISO          GPIO_NUM_4
+#define SDCARD_CS_GPIO      GPIO_NUM_7
+#define SD_DEDICATED_SPI
+#define SD_SPI_HOST         SPI2_HOST
+
+// Audio: plain I2S to the amplifier (3-wire, no codec / MCLK / mic)
+#define I2S_DOUT            GPIO_NUM_16
+#define I2S_BCLK            GPIO_NUM_17
+#define I2S_LRCLK           GPIO_NUM_18
+
+#endif  // chip-specific pins
+
+// Peripheral instance numbers (identical on ESP32-P4 / S3 / S31)
+#define I2C_MASTER_NUM I2C_NUM_0
+
+#define USE_RMT -1
+#if CONFIG_ESP_CONSOLE_UART_NUM == 0
+#define FLYSKY_UART_PORT USE_RMT
+#define EXTMOD_UART_PORT UART_NUM_1
+#define INTMOD_UART_PORT UART_NUM_2
+#else
+#define FLYSKY_UART_PORT UART_NUM_0
+#define EXTMOD_UART_PORT UART_NUM_1
+#define INTMOD_UART_PORT UART_NUM_2
+#endif
 
 // True stereo audio output (interleaved L/R). Enables the AUDIO_STEREO code
 // paths in the shared audio pipeline (stereo AudioBuffers, L/R mixing) and the

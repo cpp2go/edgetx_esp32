@@ -1,0 +1,33 @@
+# ESP32-S31: native WiFi + Bluetooth, native I80 LCD, SPI-mode SD card
+#
+# Applied on top of sdkconfig.defaults (common) when building with
+#   idf.py set-target esp32s31
+# The common file already selects the ILI9488 8-bit MCU (I80) display and the
+# FT6x06 I2C touch controller used by this board layout (same as ESP32-S3).
+#
+# NOTE: requires an ESP-IDF release that lists `esp32s31` in its supported
+# targets (IDF v6.0.1 only ships a partial S31 HAL and cannot build it yet).
+# Re-check the PSRAM options below against the S31 Kconfig once available.
+
+# PSRAM
+# TODO(openx1-s31): select the S31 PSRAM mode / speed that matches the fitted
+# PSRAM part (the S3 uses octal @ 80 MHz) once the S31 Kconfig is available.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=131072
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+
+# Native WiFi + BLE controller (no esp_hosted co-processor)
+CONFIG_BT_CONTROLLER_ENABLED=y
+CONFIG_ESP_WIFI_ENABLED=y
+
+# TinyUSB (USB HID joystick / MSC / CDC) - S31 has a dedicated OTG-HS PHY
+CONFIG_TINYUSB_HID_COUNT=1
+CONFIG_TINYUSB_MSC_ENABLED=y
+CONFIG_TINYUSB_CDC_ENABLED=y
+
+# IDF FatFs fixed 512-byte sector (EdgeTX sdcard.cpp requires FF_MAX_SS==FF_MIN_SS)
+CONFIG_FATFS_SECTOR_512=y
+CONFIG_WL_SECTOR_SIZE_512=y
