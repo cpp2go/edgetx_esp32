@@ -48,13 +48,6 @@ class TextEdit : public TextButton
     enterHandler = std::move(handler);
   }
 
-  // Equivalent to passing an updateHandler to the constructor (called when
-  // the edited value is committed),
-  void setChangeHandler(std::function<void(void)> handler)
-  {
-    updateHandler = std::move(handler);
-  }
-
  protected:
   std::function<void(void)> updateHandler = nullptr;
   std::function<void(void)> enterHandler = nullptr;

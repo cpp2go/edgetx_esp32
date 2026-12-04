@@ -39,8 +39,6 @@
 
 static const lv_coord_t col_dsc[] = {LV_GRID_FR(1), LV_GRID_FR(2),
                                      LV_GRID_TEMPLATE_LAST};
-static const lv_coord_t row_dsc[] = {LV_GRID_CONTENT, LV_GRID_CONTENT,
-                                     LV_GRID_TEMPLATE_LAST};
 
 static void onSSIDChanged()
 {
@@ -51,7 +49,7 @@ struct SSIDEdit : public RadioTextEdit {
   SSIDEdit(Window *parent, const rect_t &rect) :
       RadioTextEdit(parent, rect, g_eeGeneral.wifi_ssid, sizeof(g_eeGeneral.wifi_ssid))
   {
-    setChangeHandler(onSSIDChanged);
+    updateHandler = onSSIDChanged;
   }
 };
 
@@ -64,7 +62,7 @@ struct PasswordEdit : public RadioTextEdit {
   PasswordEdit(Window *parent, const rect_t &rect) :
       RadioTextEdit(parent, rect, g_eeGeneral.wifi_password, sizeof(g_eeGeneral.wifi_password))
   {
-    setChangeHandler(onPasswordChanged);
+    updateHandler = onPasswordChanged;
   }
 };
 
@@ -97,7 +95,7 @@ void RadioWiFiPage::checkEvents()
 void RadioWiFiPage::build(Window * window)
 {
   window->setFlexLayout();
-  FlexGridLayout grid(col_dsc, row_dsc, PAD_TINY);
+  FlexGridLayout grid(col_dsc, PAD_TINY);
   lv_obj_set_style_pad_all(window->getLvObj(), lv_dpx(8), 0);
 
   strcpy(wifi_status, getWiFiStatus());
