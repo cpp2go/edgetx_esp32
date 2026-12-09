@@ -39,6 +39,13 @@ typedef struct {
     uint8_t  rx_buf[ESP_UART_RX_BATCH];
     uint16_t rx_head;   // index of next byte to dispatch
     uint16_t rx_len;    // valid bytes currently in rx_buf
+    gpio_num_t tx_pin;
+    gpio_num_t rx_pin;
+    bool single_wire;   // tx_pin == rx_pin: one-wire half duplex
+    bool inverted;      // pin idle is low
+    bool installed;
+    bool tx_mode;       // single-wire pin is currently driven
+    volatile bool suppress_rx;
 } esp32_uart_ctx_t;
 
 static esp32_uart_ctx_t uarts[SOC_UART_HP_NUM]; // TODO-OPENX1 init
@@ -68,6 +75,9 @@ static void espuart_uart_event_task(void *pvParameters)
             be full.*/
             case UART_DATA:
                 //ESP_LOGI(TAG, "[UART DATA]: %d", event.size);
+                if (port->suppress_rx) {
+                    break;
+                }
                 if (NULL != port->on_idle_cb) {
                     port->on_idle_cb(port->on_idle_cb_param);
                 }
@@ -92,6 +102,9 @@ static void espuart_uart_event_task(void *pvParameters)
             //Event of UART RX break detected
             case UART_BREAK:
                 //ESP_LOGI(TAG, "uart rx break");
+                if (port->suppress_rx) {
+                    break;
+                }
                 if (NULL != port->on_idle_cb) {
                     port->on_idle_cb(port->on_idle_cb_param);
                 }
@@ -136,11 +149,55 @@ static void get_serial_config(const etx_serial_init* params, uart_config_t *uart
     }
 }
 
+static void single_wire_drive(esp32_uart_ctx_t *port)
+{
+    if (!port->single_wire || port->tx_mode) return;
+    // Hold off the idle callback until our own echo has been dropped.
+    port->suppress_rx = true;
+    gpio_set_pull_mode(port->tx_pin, GPIO_FLOATING);
+    gpio_set_direction(port->tx_pin, GPIO_MODE_OUTPUT);
+    port->tx_mode = true;
+}
+
+static void single_wire_release(esp32_uart_ctx_t *port)
+{
+    if (!port->single_wire || !port->tx_mode) return;
+    // The line is still ours, so anything in the FIFO is echo.
+    uart_wait_tx_done(port->port, portMAX_DELAY);
+    uart_flush_input(port->port);
+    port->rx_head = port->rx_len = 0;
+    gpio_set_pull_mode(port->tx_pin,
+        port->inverted ? GPIO_PULLDOWN_ONLY : GPIO_PULLUP_ONLY);
+    gpio_set_direction(port->tx_pin, GPIO_MODE_INPUT);
+    port->tx_mode = false;
+    port->suppress_rx = false;
+}
+
+void espUartSetLineInverted(uart_port_t uart_num, bool inverted)
+{
+    if ((int)uart_num < 0 || (int)uart_num >= SOC_UART_HP_NUM) return;
+    esp32_uart_ctx_t *port = &uarts[(int)uart_num];
+    port->inverted = inverted;
+    if (!port->installed) return;
+    uart_set_line_inverse(port->port,
+        inverted ? (UART_SIGNAL_TXD_INV | UART_SIGNAL_RXD_INV)
+                 : UART_SIGNAL_INV_DISABLE);
+    if (port->single_wire && !port->tx_mode) {
+        gpio_set_pull_mode(port->tx_pin,
+            inverted ? GPIO_PULLDOWN_ONLY : GPIO_PULLUP_ONLY);
+    }
+}
+
 void* espUartSerialStart(void *hw_def, const etx_serial_init* params)
 {
     etx_esp32_uart_hw_def_t *hw = (etx_esp32_uart_hw_def_t *)hw_def;
     esp32_uart_ctx_t *port = &uarts[(int)hw->uart_port];
     port->port = hw->uart_port;
+    port->tx_pin = hw->tx_pin;
+    port->rx_pin = hw->rx_pin;
+    port->single_wire = (hw->tx_pin == hw->rx_pin);
+    port->tx_mode = false;
+    port->suppress_rx = false;
     port->rx_head = port->rx_len = 0;
 
     uart_config_t uart_config = {
@@ -158,7 +215,19 @@ void* espUartSerialStart(void *hw_def, const etx_serial_init* params)
         hw->queueSize, &port->uart_queue,
         ESP_INTR_FLAG_IRAM);
     uart_param_config(port->port, &uart_config);
-    uart_set_pin(port->port, hw->tx_pin, hw->rx_pin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    uart_set_pin(port->port, hw->tx_pin,
+        port->single_wire ? hw->tx_pin : hw->rx_pin,
+        UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    port->installed = true;
+    if (port->inverted) {
+        uart_set_line_inverse(port->port, UART_SIGNAL_TXD_INV | UART_SIGNAL_RXD_INV);
+    }
+    if (port->single_wire) {
+        // uart_set_pin leaves the pad driven. Park it as an input until TX.
+        gpio_set_direction(port->tx_pin, GPIO_MODE_INPUT);
+        gpio_set_pull_mode(port->tx_pin,
+            port->inverted ? GPIO_PULLDOWN_ONLY : GPIO_PULLUP_ONLY);
+    }
 
     xTaskCreate(espuart_uart_event_task, "espuart_uart_event_task", 4096,
         (void *)port, 12, &port->rx_task);
@@ -169,19 +238,37 @@ void espUartSendByte(void* ctx, uint8_t byte)
 {
     esp32_uart_ctx_t *port = ctx_to_port(ctx);
     uint8_t data = byte;
+    single_wire_drive(port);
     uart_write_bytes(port->port, &data, 1);
+    single_wire_release(port);
 }
 
 void espUartSendBuffer(void* ctx, const uint8_t * data, uint32_t size)
 {
     esp32_uart_ctx_t *port = ctx_to_port(ctx);
+    if (size == 0) return;
+    single_wire_drive(port);
     uart_write_bytes(port->port, data, size);
+    single_wire_release(port);
 }
 
 void espUartWaitForTxCompleted(void* ctx)
 {
     esp32_uart_ctx_t *port = ctx_to_port(ctx);
+    if (port->single_wire) {
+        single_wire_release(port);
+        return;
+    }
     uart_wait_tx_done(port->port, portMAX_DELAY);
+}
+
+static bool espUartTxCompleted(void* ctx)
+{
+    esp32_uart_ctx_t *port = ctx_to_port(ctx);
+    if (!port->single_wire || !port->tx_mode) return true;
+    if (uart_wait_tx_done(port->port, 0) != ESP_OK) return false;
+    single_wire_release(port);
+    return true;
 }
 
 static int espUartGetByte(void* ctx, uint8_t* data)
@@ -210,8 +297,15 @@ static void espUartClearRxBuffer(void* ctx)
 static void espUartSerialStop(void* ctx)
 {
     esp32_uart_ctx_t *port = ctx_to_port(ctx);
+    port->installed = false;
+    port->tx_mode = false;
+    port->suppress_rx = false;
     vTaskDelete(port->rx_task);
     uart_driver_delete(port->port);
+    if (port->single_wire) {
+        gpio_set_direction(port->tx_pin, GPIO_MODE_INPUT);
+        gpio_set_pull_mode(port->tx_pin, GPIO_FLOATING);
+    }
 }
 
 int espUartGetBufferedBytes(void* ctx) {
@@ -234,6 +328,7 @@ const etx_serial_driver_t ESPUartSerialDriver = {
     .deinit = espUartSerialStop,
     .sendByte = espUartSendByte,
     .sendBuffer = espUartSendBuffer,
+    .txCompleted = espUartTxCompleted,
     .waitForTxCompleted = espUartWaitForTxCompleted,
     .getByte = espUartGetByte,
     .getBufferedBytes = espUartGetBufferedBytes,

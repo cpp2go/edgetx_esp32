@@ -36,6 +36,11 @@ typedef struct {
 
 extern const etx_serial_driver_t ESPUartSerialDriver;
 
+// Invert TX and RX of an already described port. Safe to call before init;
+// the flag is applied when the port is started. `inverted` is the pin level
+// (true = idle low), not the EdgeTX set_inverted argument.
+void espUartSetLineInverted(uart_port_t uart_num, bool inverted);
+
 typedef struct {
     gpio_num_t rx_pin;
     gpio_num_t tx_pin;

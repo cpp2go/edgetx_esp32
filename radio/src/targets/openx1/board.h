@@ -117,6 +117,12 @@ SD_CS   7
 #define EXTMOD_UART_TX GPIO_NUM_15  // EXTMOD_RX
 #define EXTMOD_UART_RX GPIO_NUM_8   // EXTMOD_TX
 
+// Single-wire S.Port, same role as PA01 USART1 on PB14. Half duplex, inverted
+// inside the UART, not the two-wire external-module port above.
+// GPIO21 is unused by the dev-board peripherals in this file. It is also
+// ADC1_CH5; it is not used as an ADC input.
+#define SPORT_UART_PIN GPIO_NUM_21
+
 // SD card on the OSPTEK board TF slot: SDMMC slot 0, 4-bit mode.
 #define SD_SDMMC_HOST 1
 #define SDMMC_CLK  GPIO_NUM_43
@@ -133,6 +139,14 @@ SD_CS   7
 #define I2S_DOUT  GPIO_NUM_9
 #define I2S_DIN   GPIO_NUM_11
 #define I2S_AMP_EN_GPIO GPIO_NUM_53
+
+// On-chip ADC1 for the slow analog inputs. The four sticks stay on one
+// ADS1115. ADC1 is GPIO16-23; GPIO20 is the backlight, so it is not used.
+// 12 dB attenuation reads about 0-3.3 V, so the potentiometers can be wired
+// directly. The 1S pack is still above that and uses the same divider as S31.
+#define ADC_POT1_GPIO       GPIO_NUM_16  // ADC1_CH0  potentiometer 1
+#define ADC_POT2_GPIO       GPIO_NUM_17  // ADC1_CH1  potentiometer 2
+#define ADC_VBAT_GPIO       GPIO_NUM_18  // ADC1_CH2  1S pack after divider
 
 // Bring-up: enable the ES8311 ADC (MEMS mic) capture self-test. After boot it
 // logs per-channel peak/RMS every second for ~20 s so the mic can be verified.
@@ -151,8 +165,9 @@ SD_CS   7
 //   D0..D2=GPIO9..11  D3..D10=GPIO12..19
 //   D11=MTMS(GPIO57) D12=MTDI(GPIO56) D13=MTCK(GPIO55) D14=MTDO(GPIO54)
 //   D15=GPIO53
-// TF card: dedicated SDIO pins (SDIO_DATA0..3 / SDIO_CLK / SDIO_CMD, fixed
-//   IO-MUX pads, no GPIO numbers needed).
+// TF card: SDIO pads are GPIO20-25 (DATA0, DATA1, DATA2, DATA3, CLK, CMD).
+// The SDMMC host claims them; they are not free GPIO. Flash is GPIO26-32,
+// USB D-/D+ are GPIO33-34.
 // NOTE: GPIO54..57 for the MTDO/MTCK/MTDI/MTMS pads are inferred from the pin
 // order (GPIO53 and GPIO58 bound them) - confirm against the S31 datasheet.
 #define TOUCH_IRQ           GPIO_NUM_52  // TOUCH_INT
@@ -166,13 +181,27 @@ SD_CS   7
 #define EXTMOD_UART_TX      GPIO_NUM_51  // EXTMOD_TX
 #define EXTMOD_UART_RX      GPIO_NUM_50  // EXTMOD_RX
 
-// TF card on SDIO: SDMMC slot 0, 4-bit mode (fixed SDIO pads).
+// Single-wire S.Port, same role as PA01 USART1 on PB14. Half duplex, inverted
+// inside the UART. GPIO35 is a free digital pad: SDIO is 20-25, flash is
+// 26-32, USB is 33-34, strapping is 36-40 and 60-61, console UART0 is 58-59.
+#define SPORT_UART_PIN      GPIO_NUM_35
+
+// TF card on SDIO: SDMMC slot 0, 4-bit mode (GPIO20-25).
 #define SD_SDMMC_HOST       1
 
 // Audio: plain I2S to the amplifier (3-wire, no codec / MCLK / mic)
 #define I2S_DOUT            GPIO_NUM_2   // SPK_DIN
 #define I2S_BCLK            GPIO_NUM_3   // SPK_BCLK
 #define I2S_LRCLK           GPIO_NUM_4   // SPK_LRCLK
+
+// On-chip ADC1 for the slow analog inputs. The four sticks stay on one
+// ADS1115. These pins are the only ADC pads not taken by the LCD or UARTs.
+// Each input must be divided to stay inside about -2 V..+2 V (0 dB only).
+// GPIO42 is the N side of a differential pair; the driver flips it.
+// GPIO44 (ADC1_CH1_N) is left free.
+#define ADC_POT1_GPIO       GPIO_NUM_43  // ADC1_CH0_P  potentiometer 1
+#define ADC_POT2_GPIO       GPIO_NUM_45  // ADC1_CH1_P  potentiometer 2
+#define ADC_VBAT_GPIO       GPIO_NUM_42  // ADC1_CH0_N  1S pack after divider
 
 #else  // ESP32-S3: legacy openx1 board layout (8-bit LCD, SPI-mode SD)
 
@@ -214,6 +243,12 @@ SD_CS   7
 #define FLYSKY_UART_PORT UART_NUM_0
 #define EXTMOD_UART_PORT UART_NUM_1
 #define INTMOD_UART_PORT UART_NUM_2
+#endif
+
+// Fourth HP UART. S3 only has three, so the legacy board keeps S.Port on the
+// external-module UART. S31 has four, P4 has five.
+#if defined(SPORT_UART_PIN)
+#define SPORT_UART_PORT UART_NUM_3
 #endif
 
 // True stereo audio output (interleaved L/R). Enables the AUDIO_STEREO code
@@ -315,8 +350,17 @@ void toplcdRefresh();
 #define TELEMETRY_FIFO_SIZE             64
 #endif
 
+#if defined(CONFIG_IDF_TARGET_ESP32S31) || defined(CONFIG_IDF_TARGET_ESP32P4)
+// 1S pack (4.2 V). 15 kΩ top / 10 kΩ bottom: 4.2 V reads 1.68 V at the pin.
+// S31 saturates near 2.0 V, so the divider is required there. P4 at 12 dB
+// reaches about 3.3 V; the same divider still applies.
+// Change these two values if the divider resistors differ.
+#define VBAT_DIV_R1 15000
+#define VBAT_DIV_R2 10000
+#else
 #define BATT_SCALE 1251
 #define BATTERY_DIVIDER 320384
+#endif
 #define VOLTAGE_DROP 0
 
 #define SLAVE_MODE()                    (g_model.trainerData.mode == TRAINER_MODE_SLAVE)

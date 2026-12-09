@@ -70,6 +70,25 @@ static const etx_esp32_uart_hw_def_t extmod_uart_hw_def = {
     .queueSize = 10
 };
 
+#if defined(SPORT_UART_PIN)
+// One pad, TX and RX tied together. The driver releases the pin after each
+// transmit so the receiver can answer.
+static const etx_esp32_uart_hw_def_t sport_uart_hw_def = {
+    .uart_port = SPORT_UART_PORT,
+    .rx_pin = SPORT_UART_PIN,
+    .tx_pin = SPORT_UART_PIN,
+    .fifoSize = 4096,
+    .queueSize = 10
+};
+
+// Same sense as STM32H7 _sport_set_inverted: 0 turns the inverter on.
+// A normal-polarity open is what S.Port wants, and the wire itself idles low.
+static void sportSetInverted(uint8_t enable)
+{
+    espUartSetLineInverted(SPORT_UART_PORT, !enable);
+}
+#endif
+
 /**
  * This driver is specific for OpenX-1, which connected the 4in1 MULTI internal module to
  * EXTMODULE port. This is to trick the multi.cpp thinks it is a serial port for the
@@ -121,6 +140,18 @@ const etx_module_port_t _external_ports[] = {
     .hw_def = (void *)&extmod_uart_hw_def,
     .set_inverted = proxyExtUartSerialSetInverted,
   },
+#if defined(SPORT_UART_PIN)
+  // Half-duplex S.Port on its own UART, not the external-module TX/RX pair.
+  {
+    .port = ETX_MOD_PORT_SPORT,
+    .type = ETX_MOD_TYPE_SERIAL,
+    .dir_flags = ETX_MOD_DIR_TX | ETX_MOD_DIR_RX,
+    .drv = { .serial = &ESPUartSerialDriver },
+    .hw_def = (void *)&sport_uart_hw_def,
+    .set_inverted = sportSetInverted,
+  },
+#else
+  // S3 has no spare UART. S.Port stays on the external-module pins.
   {
     .port = ETX_MOD_PORT_SPORT,
     .type = ETX_MOD_TYPE_SERIAL,
@@ -128,6 +159,7 @@ const etx_module_port_t _external_ports[] = {
     .drv = { .serial = &proxyExtUartSerialDriver },
     .hw_def = (void *)&extmod_uart_hw_def,
   },
+#endif
     {
         .port = ETX_MOD_PORT_UART,
         .type = ETX_MOD_TYPE_SERIAL,
