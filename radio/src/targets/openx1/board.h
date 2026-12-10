@@ -186,6 +186,21 @@ SD_CS   7
 // 26-32, USB is 33-34, strapping is 36-40 and 60-61, console UART0 is 58-59.
 #define SPORT_UART_PIN      GPIO_NUM_35
 
+// Power hold. The 3.3 V rail has to stay latched before I2C starts, so this
+// stays on the SoC. GPIO44 is the only free pad that is not a boot strap.
+#define PWR_HOLD_GPIO       GPIO_NUM_44
+
+// Two AW9523B, direct (no matrix), same I2C bus as the ADS1115.
+// Every input needs an external pull-up; the AW9523B has none.
+// Chip 0, AD1=0 AD0=0, address 0x58:
+//   P0.0-P0.5  MODEL SYS TELE PAGE EXIT ENTER
+//   P0.6 P0.7  encoder A / B
+//   P1.0-P1.7  trims RHR RHL RVD RVU LHR LHL LVD LVU
+// Chip 1, AD1=0 AD0=1, address 0x59:
+//   P0.0-P0.7  SA SB SC_L SC_H SD_L SD_H SE SF
+//   P1.0 LED, P1.2 intmod 5V, P1.3 intmod BOOT, P1.4 extmod 5V,
+//   P1.5 VBUS, P1.7 power key. P1.1 and P1.6 are spare.
+
 // TF card on SDIO: SDMMC slot 0, 4-bit mode (GPIO20-25).
 #define SD_SDMMC_HOST       1
 
@@ -198,7 +213,7 @@ SD_CS   7
 // ADS1115. These pins are the only ADC pads not taken by the LCD or UARTs.
 // Each input must be divided to stay inside about -2 V..+2 V (0 dB only).
 // GPIO42 is the N side of a differential pair; the driver flips it.
-// GPIO44 (ADC1_CH1_N) is left free.
+// GPIO44 is the power-hold output, not an ADC input.
 #define ADC_POT1_GPIO       GPIO_NUM_43  // ADC1_CH0_P  potentiometer 1
 #define ADC_POT2_GPIO       GPIO_NUM_45  // ADC1_CH1_P  potentiometer 2
 #define ADC_VBAT_GPIO       GPIO_NUM_42  // ADC1_CH0_N  1S pack after divider
@@ -273,6 +288,7 @@ SD_CS   7
 
 #define SOFT_PWR_CTRL
 uint32_t pwrCheck();
+void pwrHoldInit();
 void pwrOn();
 void pwrOff();
 bool pwrPressed();

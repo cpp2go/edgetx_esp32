@@ -21,6 +21,22 @@
 #include "edgetx.h"
 #include "i2c_driver.h"
 #include "mcp23xxx.h"
+#include "driver/gpio.h"
+
+// S31 uses two AW9523B in place of the two MCP23017s. Pin numbers below stay
+// the same, so the generated key/switch tables still match ShadowInput.
+#if defined(CONFIG_IDF_TARGET_ESP32S31)
+#define OPENX1_AW9523B 1
+#define AW9523B_ADDR_0 0x58
+#define AW9523B_ADDR_1 0x59
+#define AW_REG_INPUT   0x00
+#define AW_REG_OUTPUT  0x02
+#define AW_REG_DIR     0x04
+#define AW_REG_INT     0x06
+#define AW_REG_CTL     0x11
+#define AW_REG_LEDMODE 0x12
+#define AW_CTL_P0_PP   0x10
+#endif
 
 #include "mcp_pins.h"
 #include "mcp23017_keys.inc"
@@ -41,21 +57,42 @@ static uint8_t *pShadowInput = (uint8_t *)&ShadowInput;
 
 void rotaryEncoderCheck(uint32_t result);
 
+void pwrHoldInit()
+{
+#if defined(PWR_HOLD_GPIO)
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << PWR_HOLD_GPIO,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&io);
+    gpio_set_level((gpio_num_t)PWR_HOLD_GPIO, 1);
+#endif
+}
+
 static void mcp_set_gpio(uint32_t pin, uint32_t level)
 {
     if (!mcp_available) return;   // no GPIO expander on the bus
 
     if (0 == level)
     {
-        ShadowOutput &= ~(1 << pin);
+        ShadowOutput &= ~(1U << pin);
     }
     else
     {
-        ShadowOutput |= (1 << pin);
+        ShadowOutput |= (1U << pin);
     }
     uint32_t port = MCP_PORT(pin);
+#if defined(OPENX1_AW9523B)
+    // Output latch is 0x02 (P0) / 0x03 (P1). 1 = input in the direction reg.
+    uint8_t reg = AW_REG_OUTPUT + (port & 1);
+#else
+    uint8_t reg = MCP_REG_ADDR(MCP23XXX_GPIO, port);
+#endif
 
-    esp_err_t ret = i2c_register_write_byte(MCP_HANDLE(port), MCP_REG_ADDR(MCP23XXX_GPIO, port), pShadowData[port]);
+    esp_err_t ret = i2c_register_write_byte(MCP_HANDLE(port), reg, pShadowData[port]);
     if (ret != ESP_OK) {
         TRACE_ERROR("mcp_set_gpio pin=%d err=%d", (int)pin, (int)ret);
     }
@@ -72,7 +109,12 @@ uint32_t readKeys()
     if (!mcp_available) return 0;   // no keys without the MCP23017s
 
     for (int i = 0; i < 4; i++) {
-        esp_err_t ret = i2c_register_read(MCP_HANDLE(i), MCP_REG_ADDR(MCP23XXX_GPIO, i), &pShadowInput[i], 1);
+#if defined(OPENX1_AW9523B)
+        uint8_t reg = AW_REG_INPUT + (i & 1);
+#else
+        uint8_t reg = MCP_REG_ADDR(MCP23XXX_GPIO, i);
+#endif
+        esp_err_t ret = i2c_register_read(MCP_HANDLE(i), reg, &pShadowInput[i], 1);
         if (ret != ESP_OK) {
             TRACE_ERROR("readKeys I2C[%d] err=%d", i, (int)ret);
             // Keep previous ShadowInput byte; recover on next poll
@@ -103,38 +145,96 @@ uint32_t readTrims()
 }
 
 
+#if defined(OPENX1_AW9523B)
+static esp_err_t aw_write(int chip, uint8_t reg, uint8_t val)
+{
+    return i2c_register_write_byte(mcp[chip], reg, val);
+}
+
+// dir bit 1 = input. Output latch is written before the pin becomes an output.
+static esp_err_t aw_init_chip(int chip, uint8_t dir_p0, uint8_t dir_p1,
+                              uint8_t out_p0, uint8_t out_p1)
+{
+    esp_err_t ret = aw_write(chip, AW_REG_CTL, AW_CTL_P0_PP);
+    if (ret != ESP_OK) return ret;
+    ret = aw_write(chip, AW_REG_LEDMODE, 0xFF);
+    if (ret != ESP_OK) return ret;
+    ret = aw_write(chip, AW_REG_LEDMODE + 1, 0xFF);
+    if (ret != ESP_OK) return ret;
+    ret = aw_write(chip, AW_REG_INT, 0xFF);
+    if (ret != ESP_OK) return ret;
+    ret = aw_write(chip, AW_REG_INT + 1, 0xFF);
+    if (ret != ESP_OK) return ret;
+    ret = aw_write(chip, AW_REG_OUTPUT, out_p0);
+    if (ret != ESP_OK) return ret;
+    ret = aw_write(chip, AW_REG_OUTPUT + 1, out_p1);
+    if (ret != ESP_OK) return ret;
+    ret = aw_write(chip, AW_REG_DIR, dir_p0);
+    if (ret != ESP_OK) return ret;
+    return aw_write(chip, AW_REG_DIR + 1, dir_p1);
+}
+#endif
+
 void keysInit()
 {
-    // MCP23017 GPIO expanders are radio-only parts; they are not fitted on the
-    // OSPTEK dev board. Probe before configuring so we don't NACK-spam the key
-    // and trim scan for the whole session on boards without them.
-    if (i2c_master_probe(gpioext_i2c_bus_handle, MCP23XXX_ADDR, 50) != ESP_OK ||
-        i2c_master_probe(gpioext_i2c_bus_handle, MCP23XXX_ADDR + 1, 50) != ESP_OK) {
+    pwrHoldInit();
+
+    // Expanders are radio-only parts; they are not fitted on the OSPTEK dev
+    // board. Probe before configuring so we don't NACK-spam the key and trim
+    // scan for the whole session on boards without them.
+#if defined(OPENX1_AW9523B)
+    const uint8_t addr0 = AW9523B_ADDR_0;
+    const uint8_t addr1 = AW9523B_ADDR_1;
+#else
+    const uint8_t addr0 = MCP23XXX_ADDR;
+    const uint8_t addr1 = MCP23XXX_ADDR + 1;
+#endif
+    if (i2c_master_probe(gpioext_i2c_bus_handle, addr0, 50) != ESP_OK ||
+        i2c_master_probe(gpioext_i2c_bus_handle, addr1, 50) != ESP_OK) {
+#if defined(OPENX1_AW9523B)
+        TRACE("AW9523B GPIO expanders not detected - keys/rotary disabled");
+#else
         TRACE("MCP23017 GPIO expanders not detected - keys/rotary disabled");
+#endif
         mcp_available = false;
         return;
     }
     mcp_available = true;
 
     i2c_device_config_t i2c_dev0_conf = {
-        .device_address = MCP23XXX_ADDR,
+        .device_address = addr0,
         .scl_speed_hz = 400000,
     };
     ESP_ERROR_CHECK(i2c_master_bus_add_device(gpioext_i2c_bus_handle, &i2c_dev0_conf, &mcp[0]));
 
     i2c_device_config_t i2c_dev1_conf = {
-        .device_address = MCP23XXX_ADDR + 1,
+        .device_address = addr1,
         .scl_speed_hz = 400000,
     };
     ESP_ERROR_CHECK(i2c_master_bus_add_device(gpioext_i2c_bus_handle, &i2c_dev1_conf, &mcp[1]));
 
+#if !defined(OPENX1_AW9523B)
     // Pre-set PWR_EN bit so the GPIO write doesn't briefly kill power during init
     ShadowOutput |= (1U << MCP_PWR_EN);
+#endif
 
     // Default the internal-module BOOT strap high (normal run); the firmware
     // update flow drives it low via INTERNAL_MODULE_BOOTCMD() when needed.
     ShadowOutput |= (1U << MCP_INTMOD_BOOT);
 
+#if defined(OPENX1_AW9523B)
+    // Chip 0 is all inputs. Chip 1 P1: outputs are LED, intmod 5V, BOOT,
+    // extmod 5V (bits 0,2,3,4). VBUS and the power key stay inputs.
+    esp_err_t ret = aw_init_chip(0, 0xFF, 0xFF, pShadowData[0], pShadowData[1]);
+    if (ret == ESP_OK) {
+        ret = aw_init_chip(1, 0xFF, 0xE2, pShadowData[2], pShadowData[3]);
+    }
+    if (ret != ESP_OK) {
+        TRACE_ERROR("Error during AW9523B init");
+    } else {
+        TRACE("AW9523B initialized");
+    }
+#else
     esp_err_t ret  = ESP_OK;
     uint32_t pullup = MCP23017_PULLUP;
     uint32_t dir = MCP23017_DIR_REG;
@@ -160,6 +260,7 @@ void keysInit()
         mcp_set_gpio(MCP_PWR_EN, 1);
         //mcp_set_gpio(MCP_5V_EN, 1);
     }
+#endif
 }
 
 void INTERNAL_MODULE_ON(void) {
@@ -193,8 +294,12 @@ void pwrOff()
 {
     TRACE("Power off");
     RTOS_WAIT_MS(200);
+#if defined(PWR_HOLD_GPIO)
+    gpio_set_level((gpio_num_t)PWR_HOLD_GPIO, 0);
+#else
     //mcp_set_gpio(MCP_5V_EN, 0);
     //mcp_set_gpio(MCP_PWR_EN, 0);
+#endif
     while (1) RTOS_WAIT_MS(20); // should never return
 }
 
