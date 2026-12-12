@@ -19,6 +19,7 @@
  */
 
 #include "edgetx.h"
+#include "hal/rgbleds.h"
 #include "mcp_pins.h"
 
 /* Littlevgl specific */
@@ -274,11 +275,24 @@ void boardInit()
     audioStartMicSelfTest();  // validate ES8311 ADC / mic capture (logs RMS)
 #endif
     ads1015_adc_init();
+
+#if defined(HAPTIC_PWM)
+    hapticInit();
+#endif
+#if defined(RGB_LEDS)
+    rgbLedInit();
+#endif
 }
 
 void boardOff()
 {
     lcdFadeOut();
+#if defined(HAPTIC_PWM)
+    hapticDone();
+#endif
+#if defined(RGB_LEDS)
+    turnOffRGBLeds();
+#endif
     pwrOff();
 }
 

@@ -190,6 +190,21 @@ SD_CS   7
 // stays on the SoC. GPIO44 is the only free pad that is not a boot strap.
 #define PWR_HOLD_GPIO       GPIO_NUM_44
 
+// Haptic, same drive as PA01: 10 kHz PWM, duty 0-100% from haptic strength.
+// GPIO38 is an ordinary GPIO. High turns the motor on (NPN / N-MOSFET).
+#define HAPTIC_GPIO         GPIO_NUM_38
+#define HAPTIC
+#define HAPTIC_PWM
+
+// WS2812, GRB, 900 ns/bit, refreshed every 50 ms, same timing as PA01.
+// GPIO39. All 14 LEDs are decorative; this board has no function-switch LEDs.
+#define LED_STRIP_GPIO              GPIO_NUM_39
+#define LED_STRIP_LENGTH            14
+#define BLING_LED_STRIP_START       0
+#define BLING_LED_STRIP_LENGTH      14
+#define LED_STRIP_REFRESH_PERIOD    50
+#define RGB_LEDS
+
 // Two AW9523B, direct (no matrix), same I2C bus as the ADS1115.
 // Every input needs an external pull-up; the AW9523B has none.
 // Chip 0, AD1=0 AD0=0, address 0x58:
@@ -338,8 +353,19 @@ void audioConsumeCurrentBuffer();
 #define audioDisableIrq()               taskDISABLE_INTERRUPTS()
 #define audioEnableIrq()                taskENABLE_INTERRUPTS()
 
+#if defined(HAPTIC_PWM)
+void hapticInit();
+void hapticDone();
+void hapticOff();
+void hapticOn(uint32_t pwmPercent);
+#else
 #define hapticOff()
 #define hapticOn()
+#endif
+
+#if defined(RGB_LEDS)
+void rgbLedInit();
+#endif
 
 // Second serial port driver
 #define DEBUG_BAUDRATE                  115200

@@ -73,6 +73,8 @@ set(TARGET_SRC
   switch_driver.cpp
   module_drivers.cpp
   mcp23017_io_driver.cpp
+  haptic_driver.cpp
+  rgb_leds.cpp
   )
 
 set(FIRMWARE_TARGET_SRC
