@@ -635,6 +635,11 @@ if(NATIVE_BUILD)
   # Add SIMU and NATIVE_THREAD here PUBLIC, so it can be imported by other targets
   # via INTERFACE_COMPILE_OPTIONS
   target_compile_options(radiolib_native PUBLIC -DSIMU -DNATIVE_THREADS)
+  # MinGW's default ms-bitfields packing disagrees with the sizes EdgeTX
+  # checks in chksize.h. The simu subdirectory sets this too late for this target.
+  if(MINGW OR (WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"))
+    target_compile_options(radiolib_native PUBLIC -mno-ms-bitfields)
+  endif()
   target_sources(radiolib_native PUBLIC
     os/async_native.cpp
     os/sleep_native.cpp
@@ -649,7 +654,7 @@ if(NATIVE_BUILD)
 
   add_subdirectory(targets/simu)
 
-  if(NOT WASI)
+  if(NOT WASI AND NOT EDGETX_HOST_LIB)
     add_subdirectory(tests)
   endif()
 endif()

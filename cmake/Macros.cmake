@@ -139,6 +139,36 @@ function(GenerateDatacopy source output)
       endif()
       set(GEN_DATACOPY_DEPEND ${GEN_DATACOPY_DEPEND} ${_ndk_clang_res_dir}/include)
     endif()
+  elseif(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # Host libclang on Windows targets MSVC unless told otherwise, and the
+    # MSVC STL then rejects this libclang. Parse with the same headers g++ uses.
+    execute_process(
+      COMMAND ${CMAKE_CXX_COMPILER} -xc++ -E -v -
+      INPUT_CONTENT ""
+      ERROR_VARIABLE _mingw_verbose
+      OUTPUT_VARIABLE _mingw_verbose_out
+    )
+    string(REPLACE "\r\n" "\n" _mingw_verbose "${_mingw_verbose}")
+    string(REPLACE "\n" ";" _mingw_lines "${_mingw_verbose}")
+    set(_mingw_capture OFF)
+    set(_mingw_inc "")
+    foreach(_line ${_mingw_lines})
+      if(_line MATCHES "search starts here")
+        set(_mingw_capture ON)
+      elseif(_line MATCHES "End of search list")
+        set(_mingw_capture OFF)
+      elseif(_mingw_capture)
+        string(STRIP "${_line}" _line)
+        if(_line)
+          list(APPEND _mingw_inc "-isystem" "${_line}")
+        endif()
+      endif()
+    endforeach()
+    set(GEN_DATACOPY_ARGS
+      ${GEN_DATACOPY_ARGS}
+      -target x86_64-w64-mingw32
+      -nostdinc
+      ${_mingw_inc})
   endif()
 
   set(GEN_DATACOPY_CMD

@@ -163,8 +163,19 @@ else()
   message(STATUS "EdgeTX ${VERSION_PREFIX}${VERSION}${VERSION_SUFFIX} @ ${GIT_STR}")
 endif()
 
-if(NATIVE_BUILD AND NOT WASI)
+# Desktop host library (the Windows simulator). Same firmware objects as the
+# Android .so, without Qt, SDL or the gtest download.
+option(EDGETX_HOST_LIB "Build the SDL-free simulator shared library" OFF)
+
+if(NATIVE_BUILD AND NOT WASI AND NOT EDGETX_HOST_LIB)
   include(NativeTargets)
+elseif(NATIVE_BUILD AND NOT WASI)
+  if(WIN32)
+    set(CMAKE_C_USE_RESPONSE_FILE_FOR_INCLUDES OFF)
+    set(CMAKE_C_USE_RESPONSE_FILE_FOR_LIBRARIES OFF)
+    set(CMAKE_CXX_USE_RESPONSE_FILE_FOR_INCLUDES OFF)
+    set(CMAKE_CXX_USE_RESPONSE_FILE_FOR_LIBRARIES OFF)
+  endif()
 else()
   # Prevent CMake warnings
   set(IGNORE "${LIBUSB1_ROOT_DIR}" "${OPENSSL_ROOT_DIR}")

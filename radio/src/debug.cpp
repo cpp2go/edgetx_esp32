@@ -37,10 +37,13 @@ void debugPrintf(const char * format, ...)
   va_start(arglist, format);
   vsnprintf(tmp, PRINTF_BUFFER_SIZE, format, arglist);
   va_end(arglist);
-  fputs(tmp, stdout);
-  fflush(stdout);
+  // The host callback owns the line. Printing here as well made every TRACE
+  // show up twice, and the second copy went out as raw bytes.
   if (traceCallback) {
     traceCallback(tmp);
+  } else {
+    fputs(tmp, stdout);
+    fflush(stdout);
   }
 }
 #endif

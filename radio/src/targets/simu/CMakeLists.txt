@@ -131,16 +131,20 @@ if(WASI)
   if(USE_LTO)
     target_link_options(wasi-module PRIVATE -Wl,--thinlto-jobs=all)
   endif()
-elseif(ANDROID)
-  # Android port: the same SDL-free simu core, packaged as a SHARED library
-  # (libedgetx-<name>-simulator.so) so an Android app can load it and drive the
-  # exported simu API (simuInit / simuStart / simuFatfsSetPaths / simuSetKey /
-  # simuTouchDown / simuLcdCopy / simuLcdFlushed ...).
-  # The platform imports it needs (simuGetAnalog / simuLcdNotify /
-  # simuQueueAudio / simuTrace / simuAuxSerial*) are provided by the app that
-  # loads it, so undefined symbols must be allowed here.
+elseif(ANDROID OR EDGETX_HOST_LIB)
+  # SDL-free simu core as a shared library (libedgetx-<name>-simulator.so / .dll).
+  # Android and the Windows host both drive the exported simu API
+  # (simuInit / simuStart / simuFatfsSetPaths / simuSetKey / simuTouchDown /
+  # simuLcdCopy / simuLcdFlushed). Host imports (simuGetAnalog / simuLcdNotify /
+  # simuQueueAudio / simuTrace / simuAuxSerial*) live in android_host.cpp.
   add_library(edgetx_simu_core SHARED ${SIMU_SRC} android_host.cpp)
-  target_link_libraries(edgetx_simu_core PUBLIC log android)
+  if(ANDROID)
+    target_link_libraries(edgetx_simu_core PUBLIC log android)
+  elseif(WIN32)
+    # MinGW does not export C++ symbols from a DLL unless asked. The desktop
+    # host links the import library and calls these by their C++ names.
+    target_link_options(edgetx_simu_core PRIVATE -Wl,--export-all-symbols -pthread)
+  endif()
 
   # Artifact name: libedgetx-<name>-simulator.so
   if(ANDROID_SIMU_NAME)

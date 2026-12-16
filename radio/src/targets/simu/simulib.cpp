@@ -31,6 +31,9 @@
 #include "os/sleep.h"
 #include "os/task.h"
 
+#include <deque>
+#include <mutex>
+
 #include "edgetx.h"
 #include "debug.h"
 #include "switches.h"
@@ -1025,6 +1028,26 @@ const etx_serial_port_t* auxSerialGetPort(int port_nr)
 struct TouchState simTouchState = {};
 bool simTouchOccured = false;
 
+// The host posts touches from the UI thread. A click's press and release can
+// both land before LVGL polls, and a single slot kept only the release, so
+// the press was never seen and the tap produced no click.
+static std::mutex simTouchMu;
+static std::deque<TouchState> simTouchQueue;
+
+static void simTouchPush(TouchState st)
+{
+  std::lock_guard<std::mutex> lock(simTouchMu);
+  if (st.event == TE_DOWN && !simTouchQueue.empty() &&
+      simTouchQueue.back().event == TE_DOWN) {
+    simTouchQueue.back() = st;
+  } else {
+    if (simTouchQueue.size() >= 16) simTouchQueue.pop_front();
+    simTouchQueue.push_back(st);
+  }
+  simTouchState = st;
+  simTouchOccured = true;
+}
+
 bool touchPanelInit()
 {
   simTouchState.x = simTouchState.y = 0;
@@ -1033,37 +1056,46 @@ bool touchPanelInit()
 
 bool touchPanelEventOccured()
 {
-  if(simTouchOccured)
-  {
-    simTouchOccured = false;
-    return true;
-  }
-  return false;
+  std::lock_guard<std::mutex> lock(simTouchMu);
+  return !simTouchQueue.empty();
 }
 
 void touchPanelDown(short x, short y)
 {
-  simTouchState.x = x;
-  simTouchState.y = y;
-  simTouchState.event = TE_DOWN;
-  simTouchOccured = true;
+  TouchState st{};
+  st.event = TE_DOWN;
+  st.x = st.startX = x;
+  st.y = st.startY = y;
+  simTouchPush(st);
 }
 
 void touchPanelUp()
 {
-  simTouchState.event = TE_UP;
-  simTouchOccured = true;
+  TouchState st;
+  {
+    std::lock_guard<std::mutex> lock(simTouchMu);
+    st = simTouchState;
+  }
+  st.event = TE_UP;
+  st.deltaX = st.deltaY = 0;
+  simTouchPush(st);
 }
 
 void touchPanelCancel()
 {
-  simTouchState.event = TE_SLIDE_END;
-  simTouchState.tapCount = 0;
-  simTouchOccured = true;
+  TouchState st{};
+  st.event = TE_SLIDE_END;
+  simTouchPush(st);
 }
 
 struct TouchState touchPanelRead()
 {
+  std::lock_guard<std::mutex> lock(simTouchMu);
+  if (!simTouchQueue.empty()) {
+    simTouchState = simTouchQueue.front();
+    simTouchQueue.pop_front();
+  }
+  simTouchOccured = !simTouchQueue.empty();
   struct TouchState st = simTouchState;
   simTouchState.deltaX = 0;
   simTouchState.deltaY = 0;

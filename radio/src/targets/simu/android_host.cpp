@@ -17,20 +17,49 @@
  * License GPLv2 (same as EdgeTX).
  */
 
+#if defined(__ANDROID__)
 #include <android/log.h>
+#else
+#include <cstdio>
+#include <io.h>
+#include <windows.h>
+#endif
 
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <string>
 
 #include "simulib.h"
 
 #define LOG_TAG "EdgeTXSim"
 
-// Firmware TRACE() output -> logcat.
+// Firmware TRACE() output. Android goes to logcat; a desktop host prints it.
 void simuTrace(const char* text)
 {
-  if (text) __android_log_write(ANDROID_LOG_INFO, LOG_TAG, text);
+  if (!text) return;
+#if defined(__ANDROID__)
+  __android_log_write(ANDROID_LOG_INFO, LOG_TAG, text);
+#else
+  // Model names and UI strings are UTF-8. A Chinese console is code page 936,
+  // so fputs shows "模型" as "妯″瀷". WriteConsoleW does not use that code page.
+  int fd = _fileno(stderr);
+  HANDLE console = fd >= 0 ? (HANDLE)_get_osfhandle(fd) : INVALID_HANDLE_VALUE;
+  DWORD mode = 0;
+  int wide = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, nullptr, 0);
+  if (console != INVALID_HANDLE_VALUE && GetConsoleMode(console, &mode) && wide > 1) {
+    std::wstring line(static_cast<size_t>(wide), L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, line.data(), wide);
+    DWORD wrote = 0;
+    WriteConsoleW(console, line.c_str(), static_cast<DWORD>(wide - 1), &wrote, nullptr);
+    WriteConsoleW(console, L"\r\n", 2, &wrote, nullptr);
+  } else {
+    std::fputs(text, stderr);
+    std::fputc('\n', stderr);
+    std::fflush(stderr);
+  }
+#endif
 }
 
 // Analog inputs, mirroring what the SDL simulator feeds the firmware:

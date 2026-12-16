@@ -49,7 +49,9 @@ bool LuaEventHandler::_sliding = false;
 
 void LuaEventHandler::event_cb(lv_event_t* e)
 {
-  auto obj = lv_event_get_target(e);
+  // current_target is the window this handler is attached to. The hit object
+  // can be a child (the script canvas), whose user data is not the Window.
+  auto obj = lv_event_get_current_target(e);
   auto win = (Window*)lv_obj_get_user_data(obj);
   if (!win) return;
 

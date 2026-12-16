@@ -263,10 +263,13 @@ extern "C" void touchDriverRead(lv_indev_drv_t *drv, lv_indev_data_t *data)
   // no touch input if backlight is disabled
   if (!isBacklightEnabled()) {
     reset_inactivity();
-    // assume press and wait for release
+#if !defined(SIMU)
+    // A dark panel uses the touch only to wake. The simulator window stays
+    // lit, so the same touch has to be a real click.
     data->state = LV_INDEV_STATE_PRESSED;
     lv_indev_wait_release(touchDevice);
     return;
+#endif
   }
 
   // no touch input if special function is used

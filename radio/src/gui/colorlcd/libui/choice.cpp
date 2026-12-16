@@ -169,6 +169,7 @@ void Choice::setValues(const char* const values[])
   if (values) {
     auto value = &values[0];
     for (int i = vmin; i <= vmax; i++) {
+      if (!*value) break;
       this->values.emplace_back(*value++);
     }
   }
