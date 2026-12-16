@@ -45,6 +45,20 @@ tmr10ms_t LuaEventHandler::swipeTimeOut = 0;
 coord_t LuaEventHandler::_startX;
 coord_t LuaEventHandler::_startY;
 bool LuaEventHandler::_sliding = false;
+
+// Origin of the script window in LCD pixels. The script draws in that space.
+static coord_t s_originX = 0;
+static coord_t s_originY = 0;
+
+static lv_indev_t* pointerDevice()
+{
+  lv_indev_t* act = lv_indev_get_act();
+  if (act && lv_indev_get_type(act) == LV_INDEV_TYPE_POINTER) return act;
+  for (lv_indev_t* i = lv_indev_get_next(nullptr); i; i = lv_indev_get_next(i)) {
+    if (lv_indev_get_type(i) == LV_INDEV_TYPE_POINTER) return i;
+  }
+  return nullptr;
+}
 #endif
 
 void LuaEventHandler::event_cb(lv_event_t* e)
@@ -87,6 +101,8 @@ void LuaEventHandler::event_cb(lv_event_t* e)
     lv_point_t rel_pos;
     rel_pos.x = point_act.x - obj_coords.x1;
     rel_pos.y = point_act.y - obj_coords.y1;
+    s_originX = obj_coords.x1;
+    s_originY = obj_coords.y1;
 
     if (code == LV_EVENT_PRESSING) {
       lv_point_t vect_act;
@@ -128,12 +144,19 @@ void LuaEventHandler::event_cb(lv_event_t* e)
   } else if (code == LV_EVENT_RELEASED) {
     // tap count handling
     uint32_t now = time_get_ms();
-    if (now - downTime <= LUA_TAP_TIME) {
+    // A mouse click almost always moves a few pixels. That sets _sliding, but
+    // it is still a tap on the row under the press.
+    if (now - downTime <= LUA_TAP_TIME && downTime) {
       if (now - tapTime > LUA_TAP_TIME) {
         tapCount = 1;
       } else {
         tapCount++;
       }
+      tapTime = now;
+    } else if (downTime) {
+      // A mouse click on a menu row is often slower than a finger tap.
+      // Still select that row instead of dropping the click.
+      tapCount = 1;
       tapTime = now;
     } else {
       tapCount = 0;
@@ -152,23 +175,33 @@ void LuaEventHandler::event_cb(lv_event_t* e)
 void LuaEventHandler::onClickedEvent()
 {
 #if defined(HARDWARE_TOUCH)
-  auto click_source = lv_indev_get_act();
-  bool is_pointer = lv_indev_get_type(click_source) == LV_INDEV_TYPE_POINTER;
-  if (is_pointer) {
-    lv_point_t point_act;
-    lv_indev_get_point(click_source, &point_act);
+  // Enter on the keyboard confirms the row that is already highlighted.
+  // A mouse click has to use the cursor position, or every row acts like Enter
+  // on whichever line was selected before.
+  lv_indev_t* act = lv_indev_get_act();
+  bool fromPointer = act && lv_indev_get_type(act) == LV_INDEV_TYPE_POINTER;
+  if (fromPointer || tapCount > 0) {
+    lv_indev_t* pointer = pointerDevice();
+    lv_point_t point{-1, -1};
+    if (pointer) lv_indev_get_point(pointer, &point);
+
+    coord_t x = _startX;
+    coord_t y = _startY;
+    if (point.x >= 0 && point.y >= 0) {
+      x = point.x - s_originX;
+      y = point.y - s_originY;
+    }
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
 
     LuaEventData* const es = luaGetEventSlot();
-    if (!es) return;
-
-    if (tapCount > 0) {
-      es->event = EVT_TOUCH_TAP;
-      es->tapCount = tapCount;
-      es->touchX = point_act.x;
-      es->touchY = point_act.y;
-    }
-
+    tapCount = 0;
     _sliding = false;
+    if (!es) return;
+    es->event = EVT_TOUCH_TAP;
+    es->tapCount = 1;
+    es->touchX = x;
+    es->touchY = y;
     return;
   }
 #endif
@@ -188,6 +221,9 @@ void LuaEventHandler::onLuaEvent(event_t event)
 void LuaEventHandler::setupHandler(Window* w)
 {
   lv_obj_t* obj = w->getLvObj();
+  // Keep a small drag on the script. Otherwise it chains to the main view,
+  // LVGL treats it as a scroll, and the click never reaches the script.
+  lv_obj_clear_flag(obj, LV_OBJ_FLAG_SCROLL_CHAIN);
   lv_obj_add_event_cb(obj, LuaEventHandler::event_cb, LV_EVENT_ALL, nullptr);
 }
 
