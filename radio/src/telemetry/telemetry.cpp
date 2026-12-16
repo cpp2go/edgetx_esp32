@@ -408,9 +408,7 @@ void telemetryInterrupt10ms()
     telemetryStreaming--;
   }
   else {
-#if !defined(SIMU)
     telemetryData.rssi.reset();
-#endif
     for (int i=0; i<MAX_TELEMETRY_SENSORS; i++) {
       const TelemetrySensor & sensor = g_model.telemetrySensors[i];
       TelemetryItem & telemetryItem = telemetryItems[i];
