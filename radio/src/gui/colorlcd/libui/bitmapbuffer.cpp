@@ -86,6 +86,9 @@ lv_obj_t* BitmapBuffer::addCanvas(Window* parent, lv_img_cf_t fmt)
 {
   removeCanvas();
   canvas = lv_canvas_create(parent ? parent->getLvObj() : nullptr);
+  // The canvas covers the whole script. A clickable canvas keeps the tap,
+  // so the Lua window never sees it and menu rows do nothing.
+  lv_obj_clear_flag(canvas, LV_OBJ_FLAG_CLICKABLE);
   lv_canvas_set_buffer(canvas, data, _width, _height, fmt);
   lv_obj_center(canvas);
   return canvas;

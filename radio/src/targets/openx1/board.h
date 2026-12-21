@@ -161,25 +161,27 @@ SD_CS   7
 // from the MCU's point of view (xxx_TX = MCU transmit).
 //
 // LCD (16-bit I80), configured in sdkconfig.defaults.esp32s31:
-//   CS=GPIO5 RS(DC)=GPIO6 WR=GPIO7
-//   D0..D2=GPIO9..11  D3..D10=GPIO12..19
-//   D11=MTMS(GPIO57) D12=MTDI(GPIO56) D13=MTCK(GPIO55) D14=MTDO(GPIO54)
-//   D15=GPIO53
+//   D6..D0 = GPIO5..11, LED_ON=GPIO12, WR=GPIO13, RS(DC)=GPIO14, CS=GPIO15
+//   D7=MTMS(GPIO57) D8=MTDI(GPIO56) D9=MTCK(GPIO55) D10=MTDO(GPIO54)
+//   D11=GPIO53 D12=GPIO52 D13=GPIO51 D14=GPIO50 D15=GPIO49
+// Left edge, top to bottom, matches the FPC left to right:
+//   TOUCH_INT, D15..D7. Bottom edge continues D6..D0, then LED_ON, WR, RS, CS.
 // TF card: SDIO pads are GPIO20-25 (DATA0, DATA1, DATA2, DATA3, CLK, CMD).
 // The SDMMC host claims them; they are not free GPIO. Flash is GPIO26-32,
 // USB D-/D+ are GPIO33-34.
 // NOTE: GPIO54..57 for the MTDO/MTCK/MTDI/MTMS pads are inferred from the pin
 // order (GPIO53 and GPIO58 bound them) - confirm against the S31 datasheet.
-#define TOUCH_IRQ           GPIO_NUM_52  // TOUCH_INT
+#define TOUCH_IRQ           GPIO_NUM_48  // TOUCH_INT, left edge top pad
 #define I2C_0_SCL           GPIO_NUM_0   // SCL (XTAL_32K_N pad)
 #define I2C_0_SDA           GPIO_NUM_1   // SDA (XTAL_32K_P pad)
-#define BACKLITE_PIN        GPIO_NUM_8   // LED_ON
+#define BACKLITE_PIN        GPIO_NUM_12  // LED_ON
 #define FLYSKY_UART_RX_PIN  GPIO_NUM_46  // GIMBAL_RX
 #define FLYSKY_UART_TX_PIN  GPIO_NUM_47  // GIMBAL_TX
-#define INTMOD_ESP_UART_TX  GPIO_NUM_49  // INTMOD_TX
-#define INTMOD_ESP_UART_RX  GPIO_NUM_48  // INTMOD_RX
-#define EXTMOD_UART_TX      GPIO_NUM_51  // EXTMOD_TX
-#define EXTMOD_UART_RX      GPIO_NUM_50  // EXTMOD_RX
+// Right edge, the pads that were LCD_D10..D7, top to bottom toward INTMOD/EXTMOD.
+#define INTMOD_ESP_UART_TX  GPIO_NUM_19  // INTMOD_TX, was LCD_D10
+#define INTMOD_ESP_UART_RX  GPIO_NUM_18  // INTMOD_RX, was LCD_D9
+#define EXTMOD_UART_TX      GPIO_NUM_17  // EXTMOD_TX, was LCD_D8
+#define EXTMOD_UART_RX      GPIO_NUM_16  // EXTMOD_RX, was LCD_D7
 
 // Single-wire S.Port, same role as PA01 USART1 on PB14. Half duplex, inverted
 // inside the UART. GPIO35 is a free digital pad: SDIO is 20-25, flash is
