@@ -30,6 +30,10 @@
 
 #include <memory>
 
+#if defined(SIMU)
+#include "targets/simu/simulib.h"
+#endif
+
 uint8_t menuCalibrationState;
 
 class StickCalibrationWindow : public Window
@@ -143,6 +147,9 @@ void RadioCalibrationPage::buildBody(Window *window)
   window->padAll(PAD_ZERO);
 
   menuCalibrationState = CALIB_START;
+#if defined(SIMU)
+  edgetxAndroidSetCalibrationPhase(EDGETX_ANDROID_CALIBRATION_IDLE);
+#endif
 
   // The two sticks
 
@@ -224,9 +231,16 @@ void RadioCalibrationPage::onCancel()
 {
   if (menuCalibrationState != CALIB_START &&
       menuCalibrationState != CALIB_STORE) {
+#if defined(SIMU)
+    edgetxAndroidSetCalibrationPhase(EDGETX_ANDROID_CALIBRATION_CANCEL);
+#endif
     menuCalibrationState = CALIB_START;
     setState();
   } else {
+#if defined(SIMU)
+    if (menuCalibrationState == CALIB_START)
+      edgetxAndroidSetCalibrationPhase(EDGETX_ANDROID_CALIBRATION_IDLE);
+#endif
     Page::onCancel();
   }
 }
@@ -240,6 +254,20 @@ void RadioCalibrationPage::nextStep()
 
   if (menuCalibrationState == CALIB_STORE)
     adcCalibStore();
+
+#if defined(SIMU)
+  switch (menuCalibrationState) {
+    case CALIB_SET_MIDPOINT:
+      edgetxAndroidSetCalibrationPhase(EDGETX_ANDROID_CALIBRATION_CENTER);
+      break;
+    case CALIB_MOVE_STICKS:
+      edgetxAndroidSetCalibrationPhase(EDGETX_ANDROID_CALIBRATION_LIMITS);
+      break;
+    case CALIB_STORE:
+      edgetxAndroidSetCalibrationPhase(EDGETX_ANDROID_CALIBRATION_FINISH);
+      break;
+  }
+#endif
 
   setState();
 }

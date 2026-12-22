@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <atomic>
 
 #include "simulib.h"
 
@@ -146,6 +147,23 @@ uint16_t edgetxAndroidBatteryMillivolts()
 bool edgetxAndroidIsCharging()
 {
   return s_batteryCharging != 0;
+}
+
+namespace {
+
+std::atomic<uint8_t> s_calibrationPhase{EDGETX_ANDROID_CALIBRATION_IDLE};
+
+}  // namespace
+
+void edgetxAndroidSetCalibrationPhase(uint8_t phase)
+{
+  if (phase <= EDGETX_ANDROID_CALIBRATION_CANCEL)
+    s_calibrationPhase.store(phase, std::memory_order_relaxed);
+}
+
+uint8_t edgetxAndroidGetCalibrationPhase()
+{
+  return s_calibrationPhase.load(std::memory_order_relaxed);
 }
 
 // How much audio the Android side still owes the speaker, in bytes. The app keeps

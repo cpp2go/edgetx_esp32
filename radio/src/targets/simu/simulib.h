@@ -119,6 +119,17 @@ void edgetxAndroidSetBattery(uint16_t millivolts, uint8_t charging);
 uint16_t edgetxAndroidBatteryMillivolts();
 bool edgetxAndroidIsCharging();
 
+enum EdgetxAndroidCalibrationPhase : uint8_t {
+  EDGETX_ANDROID_CALIBRATION_IDLE,
+  EDGETX_ANDROID_CALIBRATION_CENTER,
+  EDGETX_ANDROID_CALIBRATION_LIMITS,
+  EDGETX_ANDROID_CALIBRATION_FINISH,
+  EDGETX_ANDROID_CALIBRATION_CANCEL
+};
+
+void edgetxAndroidSetCalibrationPhase(uint8_t phase);
+uint8_t edgetxAndroidGetCalibrationPhase();
+
 // Bytes the app's audio device has accepted but not played yet. Pushed by the host
 // (edgetxAndroidSetHostAudioPending) and read by the boot splash.
 void edgetxAndroidSetHostAudioPending(uint32_t bytes);
