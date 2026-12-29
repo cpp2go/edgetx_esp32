@@ -30,24 +30,17 @@
 
 extern "C" {
 #include "ftp.h"
-#include "ota_server.h"
 }
 
 #define FTP_SERVER_TASK_CORE    1
-#define OTA_SERVER_TASK_CORE    1
-#define FTP_SERVER_STACK_SIZE   0x1000
-#define OTA_SERVER_STACK_SIZE   0xE00
-#define STA_CONNECT_TMO 10000
+#define FTP_SERVER_STACK_SIZE   0x1800
 
 EXT_RAM_BSS_ATTR StackType_t ftp_task_stack[FTP_SERVER_STACK_SIZE];
-EXT_RAM_BSS_ATTR StackType_t ota_task_stack[OTA_SERVER_STACK_SIZE];
 
 static const char *TAG = "initWiFi.cpp";
 TaskHandle_t wifiTaskHandle = NULL;
-TaskHandle_t otaTaskHandle = NULL;
 StaticTask_t wifiTaskBuffer;
-StaticTask_t otaTaskBuffer;
-static char ssid[sizeof(g_eeGeneral.wifi_ssid)+1] = "EdgeTX";
+static char ssid[sizeof(g_eeGeneral.wifi_ssid)+1] = "";
 static char passwd[sizeof(g_eeGeneral.wifi_password)+1] = "";
 char ftp_pass[FTP_USER_PASS_LEN_MAX > sizeof(g_eeGeneral.ftppass) ? FTP_USER_PASS_LEN_MAX +1 : sizeof(g_eeGeneral.ftppass)+1] = "edgetx";
 SemaphoreHandle_t wifi_mutex = NULL;
@@ -65,17 +58,12 @@ void initWiFi()
 
 void wifiTask(void *pvParameters)
 {
-    wifi_init_sta(ssid,passwd);
-    int x = 0;
-    while ((wifiState != WIFI_CONNECTED) && (x++ < STA_CONNECT_TMO)) {
-        vTaskDelay(portTICK_PERIOD_MS);
-    }
-    if (wifiState != WIFI_CONNECTED) {
-        ESP_LOGW(TAG, "Timeout connecting to '%s'",g_eeGeneral.wifi_ssid);
-        wifi_init_softap();
-    }
+    // Always bring up our own hotspot; join the configured/selected AP on top
+    // of it when one is set, so the web/FTP pages are reachable either way.
+    wifi_init_apsta(ssid, passwd);
+    web_server_start();
     ftpServerTask(pvParameters);
-    ota_server_stop();
+    web_server_stop();
 #ifdef ESPNOW
     if (wifiESPNow) {
         startWiFiESPNow();
@@ -90,20 +78,6 @@ void wifiTask(void *pvParameters)
     wifiServers = false;
     wifiTaskHandle = NULL;
     wifiState=WIFI_IDLE;
-    vTaskDelete(NULL);
-}
-
-static void ota_server_task(void * param)
-{
-    while(!(wifiState & WIFI_CONNECTED)){
-        if(wifiState & WIFI_IDLE ){
-            goto exit;
-        }
-        vTaskDelay(100/portTICK_PERIOD_MS);
-    }
-    ota_server_start();
-exit:    
-    otaTaskHandle = NULL;
     vTaskDelete(NULL);
 }
 
@@ -145,12 +119,6 @@ void startWiFi( char *ssid_zchar, char *passwd_zchar, char* ftppass_zchar)
         ESP_LOGE(TAG, "Failed to create task: 'WiFiTask'");
     }
     configASSERT( wifiTaskHandle );
-    otaTaskHandle = xTaskCreateStaticPinnedToCore( ota_server_task, "OTATask", OTA_SERVER_STACK_SIZE,
-            NULL, ESP_TASK_PRIO_MAX - 9, ota_task_stack, &otaTaskBuffer, OTA_SERVER_TASK_CORE );
-    if( otaTaskHandle == NULL ){
-        ESP_LOGE(TAG, "Failed to create task: 'OTATask'");
-    }
-    configASSERT( otaTaskHandle );
 }
 
 

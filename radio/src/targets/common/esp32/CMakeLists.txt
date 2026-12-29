@@ -203,6 +203,7 @@ set(TARGET_SRC
   ${ESP_CMN_FOLDER}/ftp-server/initWiFi.cpp
   ${ESP_CMN_FOLDER}/ftp-server/ftp.c
   ${ESP_CMN_FOLDER}/ota_server/ota_server.c
+  ${ESP_CMN_FOLDER}/web_server.cpp
 )
 include_directories(
     ${RADIO_SRC_DIR}/targets/common/esp32/ftp-server

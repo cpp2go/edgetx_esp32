@@ -70,4 +70,6 @@ enum QMPage {
   QM_TOOLS_DEBUG,
   // Key shortcut & Favorites APP
   QM_APP,
+  // Added at the end to keep the values persisted in radio.yml stable
+  QM_RADIO_WIFI,
 };

@@ -25,11 +25,18 @@
 #include "pagegroup.h"
 #include "textedit.h"
 
+class StaticText;
+
 class RadioWiFiPage: public PageGroupItem {
   protected:
-    RadioTextEdit *status;
+    RadioTextEdit *status = nullptr;
+    RadioTextEdit *ssidEdit = nullptr;
+    RadioTextEdit *passEdit = nullptr;
+    StaticText *hotspot = nullptr;
+    Window *scanBox = nullptr;
+    int shownScanSeq = 0;
   public:
-    RadioWiFiPage(PageDef& pageDef);
+    RadioWiFiPage(const PageDef& pageDef);
 
     void checkEvents() override;
 

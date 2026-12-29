@@ -38,5 +38,23 @@ Build:
 Flash and monitor:
 `idf.py -p <PORT> flash monitor`
 
+WiFi / web update:
+- Radio -> WiFi tab in the color LCD UI. Turning `WiFi ON` starts an open
+  hotspot `OpenX1-<last4 of MAC>` (IP `192.168.4.1`, see the `Hotspot` row);
+  connect a phone/PC to it and open `http://192.168.4.1/`.
+- The web page shows chip/flash/PSRAM/firmware/partition info and accepts a
+  firmware `.bin` drag-and-drop. The image is validated and written to the
+  inactive OTA slot, then the radio reboots into it.
+- `Scan` scans nearby networks and lists them; picking one fills the SSID and
+  asks for the password, `Connect` joins it on top of the hotspot (APSTA), so
+  the device is still reachable at `192.168.4.1` or via the router IP shown in
+  `Status`.
+- FTP (`edgetx` / `ftppass`, port 21) and HTTP (port 80) both run while the
+  WiFi page is open. Leaving the page stops WiFi after ~500 ms.
+- The partition table (`partitions.csv`) has two 4 MB OTA slots
+  (`ota_0` @0x20000, `ota_1` @0x420000) plus `otadata`; this needs one full
+  USB/UART flash (include `ota_data_initial.bin`). After that, updates can be
+  done from the web page.
+
 System diagram:
 ![alt text](system_diagram.png)

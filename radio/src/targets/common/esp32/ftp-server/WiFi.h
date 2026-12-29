@@ -17,6 +17,7 @@
 #define _WIFI_H_
 
 #include <esp_timer.h>
+#include <esp_wifi.h>
 #define STATUS_LEN 32
 #define mp_hal_ticks_ms()  (esp_timer_get_time()/1000)
 #define REBOOT_PATH "/flash/reboot"
@@ -33,11 +34,16 @@ enum WifiState {
 extern "C" {
 #endif
 void wifi_init_sta(char *ssid, char *passwd);
-void wifi_init_softap();
+void wifi_init_apsta(const char *ssid, const char *passwd);
+void wifi_connect_sta(const char *ssid, const char *passwd);
+int wifi_scan_networks(wifi_ap_record_t *records, int max_records);
+const char *wifi_get_ap_ssid(void);
 bool stop_wifi();
 void init_wifi();
 uint32_t network_hasip();
 void ftpServerTask (void *pvParameters);
+void web_server_start(void);
+void web_server_stop(void);
 extern volatile enum WifiState wifiState;
 extern volatile uint32_t expireTimer_ms;
 #if defined(__cplusplus)

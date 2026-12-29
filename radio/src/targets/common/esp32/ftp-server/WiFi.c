@@ -14,6 +14,7 @@
  */
 
 #include <string.h>
+#include <stdio.h>
 #include <sys/time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -32,9 +33,9 @@
 #include <lwip/ip_addr.h>
 
 
-#define DEFAULT_ESP_WIFI_SSID      "EdgeTXWiFi"
+#define DEFAULT_ESP_WIFI_SSID     "OpenX1"
 #define DEFAULT_ESP_WIFI_PASS      ""
-#define MAX_STA_CONN    1
+#define MAX_STA_CONN    4
 #define ESP_MAXIMUM_RETRY 1
 
 
@@ -43,6 +44,20 @@ esp_netif_t *tcpip_if[MAX_ACTIVE_INTERFACES];
 volatile enum WifiState wifiState=WIFI_IDLE;
 volatile uint32_t expireTimer_ms;
 static int s_retry_num = 0;
+static char softap_ssid[33] = DEFAULT_ESP_WIFI_SSID;
+
+static void make_default_ap_ssid(void)
+{
+    uint8_t mac[6] = {0};
+    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
+    snprintf(softap_ssid, sizeof(softap_ssid), DEFAULT_ESP_WIFI_SSID "-%02X%02X",
+             mac[4], mac[5]);
+}
+
+const char *wifi_get_ap_ssid(void)
+{
+    return softap_ssid;
+}
 
 
 int network_get_active_interfaces()
@@ -153,7 +168,6 @@ static void event_handler(void* arg, esp_event_base_t event_base, int32_t event_
 {
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
-        wifiState = WIFI_CONNECTING;
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         if (s_retry_num < ESP_MAXIMUM_RETRY) {
             esp_wifi_connect();
@@ -175,7 +189,6 @@ static void event_handler(void* arg, esp_event_base_t event_base, int32_t event_
     } else if (event_id == WIFI_EVENT_AP_STADISCONNECTED) {
         wifi_event_ap_stadisconnected_t* event = (wifi_event_ap_stadisconnected_t*) event_data;
         ESP_LOGI(TAG, "station "MACSTR" leave, AID=%d", MAC2STR(event->mac), event->aid);
-        wifiState = WIFI_CONNECTING;         
     }
 }
 
@@ -199,28 +212,83 @@ void wifi_init_sta(char *ssid, char *passwd)
 }
 
 
-void wifi_init_softap()
+void wifi_init_apsta(const char *ssid, const char *passwd)
 {
-    ESP_LOGI(TAG, "Initializing access point '%s'",DEFAULT_ESP_WIFI_SSID);
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_stop());
 
-    wifi_config_t wifi_config = {
-        .ap = {
-            .ssid = DEFAULT_ESP_WIFI_SSID,
-            .ssid_len = strlen(DEFAULT_ESP_WIFI_SSID),
-            .password = DEFAULT_ESP_WIFI_PASS,
-            .max_connection = MAX_STA_CONN,
-            .authmode = WIFI_AUTH_WPA_WPA2_PSK
-        },
-    };
-    if (strlen(DEFAULT_ESP_WIFI_PASS) == 0) {
-        wifi_config.ap.authmode = WIFI_AUTH_OPEN;
+    wifi_config_t ap_config = {0};
+    make_default_ap_ssid();
+    snprintf((char *)ap_config.ap.ssid, sizeof(ap_config.ap.ssid), "%s", softap_ssid);
+    ap_config.ap.ssid_len = strlen(softap_ssid);
+    ap_config.ap.channel = 1;
+    ap_config.ap.max_connection = MAX_STA_CONN;
+    ap_config.ap.authmode = WIFI_AUTH_OPEN;
+
+    bool have_sta = (ssid != NULL && ssid[0] != 0);
+    wifi_config_t sta_config = {0};
+    if (have_sta) {
+        snprintf((char *)sta_config.sta.ssid, sizeof(sta_config.sta.ssid), "%s", ssid);
+        if (passwd) {
+            snprintf((char *)sta_config.sta.password, sizeof(sta_config.sta.password), "%s", passwd);
+        }
     }
 
-    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_mode(WIFI_MODE_AP));
-    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_mode(WIFI_MODE_APSTA));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_config(WIFI_IF_AP, &ap_config));
+    if (have_sta) {
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_config(WIFI_IF_STA, &sta_config));
+    }
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_start());
-    ESP_LOGI(TAG, "wifi_init_softap finished.SSID:%s password:%s", DEFAULT_ESP_WIFI_SSID, DEFAULT_ESP_WIFI_PASS);
+
     wifiState = WIFI_CONNECTED;
+    if (have_sta) {
+        s_retry_num = 0;
+        esp_wifi_connect();
+        ESP_LOGI(TAG, "hotspot '%s' up, joining '%s'", softap_ssid, ssid);
+    } else {
+        ESP_LOGI(TAG, "hotspot '%s' up", softap_ssid);
+    }
+}
+
+void wifi_connect_sta(const char *ssid, const char *passwd)
+{
+    if (ssid == NULL || ssid[0] == 0) return;
+
+    wifi_config_t sta_config = {0};
+    snprintf((char *)sta_config.sta.ssid, sizeof(sta_config.sta.ssid), "%s", ssid);
+    if (passwd) {
+        snprintf((char *)sta_config.sta.password, sizeof(sta_config.sta.password), "%s", passwd);
+    }
+
+    esp_wifi_disconnect();
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_config(WIFI_IF_STA, &sta_config));
+    s_retry_num = 0;
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_connect());
+    ESP_LOGI(TAG, "connecting to '%s'", ssid);
+}
+
+int wifi_scan_networks(wifi_ap_record_t *records, int max_records)
+{
+    if (records == NULL || max_records <= 0) return 0;
+
+    wifi_scan_config_t scan_config = {0};
+    scan_config.show_hidden = false;
+    scan_config.scan_type = WIFI_SCAN_TYPE_ACTIVE;
+    scan_config.scan_time.active.min = 100;
+    scan_config.scan_time.active.max = 300;
+
+    esp_err_t err = esp_wifi_scan_start(&scan_config, true);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "scan failed: %s", esp_err_to_name(err));
+        return -1;
+    }
+
+    uint16_t ap_count = 0;
+    esp_wifi_scan_get_ap_num(&ap_count);
+    if (ap_count == 0) return 0;
+    if (ap_count > max_records) ap_count = max_records;
+    if (esp_wifi_scan_get_ap_records(&ap_count, records) != ESP_OK) return -1;
+    return (int)ap_count;
 }
 
 void init_wifi(){
@@ -243,6 +311,7 @@ void init_wifi(){
     esp_event_handler_instance_t instance_got_ip;
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &event_handler, &instance_any_id));
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &event_handler, &instance_got_ip));
+    make_default_ap_ssid();
 }
 
 
