@@ -177,14 +177,14 @@ SD_CS   7
 #define BACKLITE_PIN        GPIO_NUM_12  // LED_ON
 #define FLYSKY_UART_RX_PIN  GPIO_NUM_46  // GIMBAL_RX
 #define FLYSKY_UART_TX_PIN  GPIO_NUM_47  // GIMBAL_TX
-// INTMOD sits on the top edge, the side facing the internal module bay.
+// EXTMOD sits on the top edge, the side facing the internal module bay.
 // GPIO36 between GPIO37 and GPIO35 is the VDD_SPI strap and stays unused.
-#define INTMOD_ESP_UART_TX  GPIO_NUM_35  // INTMOD_TX, top edge, was S.PORT
-#define INTMOD_ESP_UART_RX  GPIO_NUM_37  // INTMOD_RX, top edge
-// Right edge, below SDIO: S.PORT, then EXTMOD. GPIO18 is spare.
+#define EXTMOD_UART_TX      GPIO_NUM_35  // EXTMOD_TX, top edge, was S.PORT
+#define EXTMOD_UART_RX      GPIO_NUM_37  // EXTMOD_RX, top edge
+// Right edge, below SDIO: S.PORT, then INTMOD. GPIO18 is spare.
 #define SPORT_UART_PIN      GPIO_NUM_19  // S.PORT, right edge, was INTMOD_TX
-#define EXTMOD_UART_TX      GPIO_NUM_17  // EXTMOD_TX, was LCD_D8
-#define EXTMOD_UART_RX      GPIO_NUM_16  // EXTMOD_RX, was LCD_D7
+#define INTMOD_ESP_UART_TX  GPIO_NUM_17  // INTMOD_TX, was LCD_D8
+#define INTMOD_ESP_UART_RX  GPIO_NUM_16  // INTMOD_RX, was LCD_D7
 
 // Power hold. The 3.3 V rail has to stay latched before I2C starts, so this
 // stays on the SoC. GPIO44 is the only free pad that is not a boot strap.
